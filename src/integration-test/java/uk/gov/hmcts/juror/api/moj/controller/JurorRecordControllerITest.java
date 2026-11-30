@@ -5255,6 +5255,31 @@ class JurorRecordControllerITest extends AbstractIntegrationTest {
 
         @Test
         @Sql({"/db/mod/truncate.sql", "/db/JurorRecordController_editBankDetails.sql"})
+        void editJurorsBankDetailsCourtDoesNotOwnJuror() throws Exception {
+            String jurorNumber = "123456789";
+            RequestBankDetailsDto dto = new RequestBankDetailsDto();
+            dto.setJurorNumber(jurorNumber);
+            dto.setAccountNumber("12345678");
+            dto.setSortCode("112233");
+            dto.setAccountHolderName("A Tester");
+
+            httpHeaders.set(HttpHeaders.AUTHORIZATION, initCourtsJwt("416", Collections.singletonList("416"),
+                                                                     UserType.COURT));
+
+            ResponseEntity<Void> response = restTemplate.exchange(
+                new RequestEntity<>(dto, httpHeaders, HttpMethod.PATCH,
+                    URI.create(BASE_URL + "/update-bank-details")), Void.class);
+
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+            Juror juror = jurorRepository.findByJurorNumber(jurorNumber);
+            assertThat(juror.getSortCode()).isEqualTo("445566");
+            assertThat(juror.getBankAccountNumber()).isEqualTo("87654321");
+            assertThat(juror.getBankAccountName()).isEqualTo("Original Tester");
+            assertThat(jurorHistoryRepository.findByJurorNumberOrderById(jurorNumber)).isEmpty();
+        }
+
+        @Test
+        @Sql({"/db/mod/truncate.sql", "/db/JurorRecordController_editBankDetails.sql"})
         void editJurorsBankDetailsJurorNumberNotFound() throws Exception {
             final String url = BASE_URL + "/update-bank-details";
             String jurorNumber = "987654321";

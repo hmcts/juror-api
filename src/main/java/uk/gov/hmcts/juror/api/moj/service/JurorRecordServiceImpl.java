@@ -1709,8 +1709,10 @@ public class JurorRecordServiceImpl implements JurorRecordService {
     }
 
     @Override
+    @Transactional
     public void editJurorsBankDetails(RequestBankDetailsDto dto) {
         Juror juror = JurorUtils.getActiveJurorRecord(jurorRepository, dto.getJurorNumber());
+        JurorUtils.checkOwnershipForCurrentUser(juror, SecurityUtil.getActiveOwner());
 
         juror.setSortCode(dto.getSortCode());
         juror.setBankAccountNumber(dto.getAccountNumber());

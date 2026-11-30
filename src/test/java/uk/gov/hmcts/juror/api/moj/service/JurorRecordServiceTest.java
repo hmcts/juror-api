@@ -267,8 +267,10 @@ class JurorRecordServiceTest {
             dto.setAccountNumber("87654321");
             dto.setAccountHolderName("Mr Fname Lname");
 
+            TestUtils.mockCourtUser("415");
             Juror juror = new Juror();
             juror.setJurorNumber(jurorNumber);
+            juror.setAssociatedPools(Set.of(JurorPool.builder().owner("415").juror(juror).build()));
 
             when(jurorRepository.findById(jurorNumber)).thenReturn(Optional.of(juror));
             jurorRecordService.editJurorsBankDetails(dto);
@@ -305,6 +307,35 @@ class JurorRecordServiceTest {
             verify(jurorHistoryService, never()).createEditBankSortCodeHistory(jurorNumber);
             verify(jurorHistoryService, never()).createEditBankAccountNameHistory(jurorNumber);
             verify(jurorHistoryService, never()).createEditBankAccountNumberHistory(jurorNumber);
+        }
+
+        @Test
+        void negativeCourtUserDoesNotOwnJuror() {
+            String jurorNumber = "123456789";
+            TestUtils.mockCourtUser("415");
+
+            RequestBankDetailsDto dto = new RequestBankDetailsDto();
+            dto.setJurorNumber(jurorNumber);
+            dto.setSortCode("112233");
+            dto.setAccountNumber("87654321");
+            dto.setAccountHolderName("A Tester");
+
+            Juror juror = new Juror();
+            juror.setJurorNumber(jurorNumber);
+            juror.setSortCode("115578");
+            juror.setBankAccountNumber("12345678");
+            juror.setBankAccountName("Original Tester");
+            juror.setAssociatedPools(Set.of(JurorPool.builder().owner("416").juror(juror).build()));
+            when(jurorRepository.findById(jurorNumber)).thenReturn(Optional.of(juror));
+
+            assertThatExceptionOfType(MojException.Forbidden.class)
+                .isThrownBy(() -> jurorRecordService.editJurorsBankDetails(dto));
+
+            assertThat(juror.getSortCode()).isEqualTo("115578");
+            assertThat(juror.getBankAccountNumber()).isEqualTo("12345678");
+            assertThat(juror.getBankAccountName()).isEqualTo("Original Tester");
+            verify(jurorRepository, never()).save(any());
+            verifyNoInteractions(jurorHistoryService);
         }
     }
 
