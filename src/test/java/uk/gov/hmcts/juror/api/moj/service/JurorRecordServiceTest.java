@@ -4016,6 +4016,7 @@ class JurorRecordServiceTest {
 
             when(pendingJurorRepository.findById(processPendingJurorRequestDto.getJurorNumber()))
                 .thenReturn(Optional.of(pendingJuror));
+            when(poolRequestRepository.findById("123456789")).thenReturn(Optional.of(getPoolRequest()));
 
             jurorRecordService.processPendingJuror(processPendingJurorRequestDto);
 
@@ -4023,7 +4024,8 @@ class JurorRecordServiceTest {
             verify(pendingJurorStatusRepository, times(1)).findById(any(Character.class));
             verify(pendingJurorRepository, times(1)).save(any(PendingJuror.class));
 
-            verifyNoInteractions(poolRequestRepository);
+            verify(poolRequestRepository).findById("123456789");
+            verifyNoMoreInteractions(poolRequestRepository);
             verifyNoInteractions(jurorRepository);
             verifyNoInteractions(jurorPoolRepository);
 
@@ -4042,6 +4044,7 @@ class JurorRecordServiceTest {
 
             when(pendingJurorRepository.findById(processPendingJurorRequestDto.getJurorNumber()))
                 .thenReturn(Optional.of(pendingJuror));
+            when(poolRequestRepository.findById("123456789")).thenReturn(Optional.of(getPoolRequest()));
 
             MojException.BadRequest exception =
                 assertThrows(MojException.BadRequest.class,
@@ -4053,10 +4056,29 @@ class JurorRecordServiceTest {
 
             verify(pendingJurorRepository, times(1)).findById(any(String.class));
             verifyNoInteractions(pendingJurorStatusRepository);
-            verifyNoInteractions(poolRequestRepository);
+            verify(poolRequestRepository).findById("123456789");
+            verifyNoMoreInteractions(poolRequestRepository);
             verifyNoInteractions(jurorRepository);
             verifyNoInteractions(jurorPoolRepository);
 
+        }
+
+        @ParameterizedTest
+        @EnumSource(ApprovalDecision.class)
+        void negativePendingJurorBelongsToAnotherCourt(ApprovalDecision decision) {
+            TestUtils.mockCourtUser("415", "415", Set.of(Role.SENIOR_JUROR_OFFICER));
+            ProcessPendingJurorRequestDto request = getProcessPendingJurorRequestDto(decision);
+            PendingJuror pendingJuror = getPendingJuror();
+            final String originalNotes = pendingJuror.getNotes();
+            when(pendingJurorRepository.findById(request.getJurorNumber())).thenReturn(Optional.of(pendingJuror));
+            when(poolRequestRepository.findById("123456789")).thenReturn(Optional.of(getPoolRequest("416")));
+
+            assertThrows(MojException.Forbidden.class, () -> jurorRecordService.processPendingJuror(request));
+
+            assertThat(pendingJuror.getNotes()).isEqualTo(originalNotes);
+            assertThat(pendingJuror.getStatus().getCode()).isEqualTo(PendingJurorStatusEnum.QUEUED.getCode());
+            verify(pendingJurorRepository, never()).save(any());
+            verifyNoInteractions(pendingJurorStatusRepository, jurorRepository, jurorPoolRepository);
         }
 
         @Nested
@@ -4223,9 +4245,13 @@ class JurorRecordServiceTest {
         }
 
         private PoolRequest getPoolRequest() {
+            return getPoolRequest("415");
+        }
+
+        private PoolRequest getPoolRequest(String owner) {
             return PoolRequest.builder()
                 .poolNumber("123456789")
-                .owner("123456789")
+                .owner(owner)
                 .courtLocation(new CourtLocation())
                 .newRequest('N')
                 .returnDate(LocalDate.of(2021, 1, 1))
