@@ -19,13 +19,18 @@ import uk.gov.hmcts.juror.api.juror.domain.ProcessingStatus;
 import uk.gov.hmcts.juror.api.moj.controller.request.DeferralRequestDto;
 import uk.gov.hmcts.juror.api.moj.domain.BulkPrintData;
 import uk.gov.hmcts.juror.api.moj.domain.DeferralDecision;
+import uk.gov.hmcts.juror.api.moj.domain.FormCode;
+import uk.gov.hmcts.juror.api.moj.domain.IJurorStatus;
 import uk.gov.hmcts.juror.api.moj.domain.Juror;
+import uk.gov.hmcts.juror.api.moj.domain.JurorPool;
 import uk.gov.hmcts.juror.api.moj.domain.jurorresponse.DigitalResponse;
 import uk.gov.hmcts.juror.api.moj.domain.jurorresponse.PaperResponse;
 import uk.gov.hmcts.juror.api.moj.enumeration.CommunicationChannel;
 import uk.gov.hmcts.juror.api.moj.enumeration.DigitalByDefaultEmailTemplate;
 import uk.gov.hmcts.juror.api.moj.enumeration.EmailStatus;
 import uk.gov.hmcts.juror.api.moj.repository.BulkPrintDataRepository;
+import uk.gov.hmcts.juror.api.moj.repository.JurorHistoryRepository;
+import uk.gov.hmcts.juror.api.moj.repository.JurorPoolRepository;
 import uk.gov.hmcts.juror.api.moj.repository.JurorRepository;
 import uk.gov.hmcts.juror.api.moj.repository.jurorresponse.JurorDigitalResponseRepositoryMod;
 import uk.gov.hmcts.juror.api.moj.repository.jurorresponse.JurorPaperResponseRepositoryMod;
@@ -47,6 +52,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SuppressWarnings("PMD")
 public class DeferralRequestControllerITest extends AbstractIntegrationTest {
 
+    private static final String THIRD_PARTY_JUROR_NUMBER = "987654322";
+
     @Autowired
     private TestRestTemplate restTemplate;
     @Autowired
@@ -57,6 +64,10 @@ public class DeferralRequestControllerITest extends AbstractIntegrationTest {
     private JurorDigitalResponseRepositoryMod digitalResponseRepository;
     @Autowired
     private JurorRepository jurorRepository;
+    @Autowired
+    private JurorPoolRepository jurorPoolRepository;
+    @Autowired
+    private JurorHistoryRepository jurorHistoryRepository;
 
     private HttpHeaders httpHeaders;
 
@@ -457,6 +468,124 @@ public class DeferralRequestControllerITest extends AbstractIntegrationTest {
         });
     }
 
+
+    @Test
+    @Sql({"/db/mod/truncate.sql", "/db/DeferralRequestController_createPoolAndResponse.sql"})
+    public void grantThirdPartyDbdDeferralWithoutJurorEmailQueuesPaper() {
+        prepareThirdPartyDeferral(null, null);
+
+        processThirdPartyDeferral(DeferralDecision.GRANT);
+
+        assertThirdPartyDeferralOutcome(DeferralDecision.GRANT, "Paper", null);
+    }
+
+    @Test
+    @Sql({"/db/mod/truncate.sql", "/db/DeferralRequestController_createPoolAndResponse.sql"})
+    public void refuseThirdPartyDbdDeferralWithoutJurorEmailQueuesPaper() {
+        prepareThirdPartyDeferral(null, null);
+
+        processThirdPartyDeferral(DeferralDecision.REFUSE);
+
+        assertThirdPartyDeferralOutcome(DeferralDecision.REFUSE, "Paper", null);
+    }
+
+    @Test
+    @Sql({"/db/mod/truncate.sql", "/db/DeferralRequestController_createPoolAndResponse.sql"})
+    public void grantThirdPartyDbdDeferralWithProvidedJurorEmailRetainsDigital() {
+        prepareThirdPartyDeferral(null, "juror@example.com");
+
+        processThirdPartyDeferral(DeferralDecision.GRANT);
+
+        assertThirdPartyDeferralOutcome(DeferralDecision.GRANT, "Digital", "juror@example.com");
+    }
+
+    @Test
+    @Sql({"/db/mod/truncate.sql", "/db/DeferralRequestController_createPoolAndResponse.sql"})
+    public void refuseThirdPartyDbdDeferralWithProvidedJurorEmailRetainsDigital() {
+        prepareThirdPartyDeferral(null, "juror@example.com");
+
+        processThirdPartyDeferral(DeferralDecision.REFUSE);
+
+        assertThirdPartyDeferralOutcome(DeferralDecision.REFUSE, "Digital", "juror@example.com");
+    }
+
+    @Test
+    @Sql({"/db/mod/truncate.sql", "/db/DeferralRequestController_createPoolAndResponse.sql"})
+    public void grantThirdPartyDbdDeferralWithExistingJurorEmailRetainsDigital() {
+        prepareThirdPartyDeferral("existing@example.com", null);
+
+        processThirdPartyDeferral(DeferralDecision.GRANT);
+
+        assertThirdPartyDeferralOutcome(DeferralDecision.GRANT, "Digital", "existing@example.com");
+    }
+
+    @Test
+    @Sql({"/db/mod/truncate.sql", "/db/DeferralRequestController_createPoolAndResponse.sql"})
+    public void refuseThirdPartyDbdDeferralWithExistingJurorEmailRetainsDigital() {
+        prepareThirdPartyDeferral("existing@example.com", null);
+
+        processThirdPartyDeferral(DeferralDecision.REFUSE);
+
+        assertThirdPartyDeferralOutcome(DeferralDecision.REFUSE, "Digital", "existing@example.com");
+    }
+
+    private void prepareThirdPartyDeferral(String existingJurorEmail, String suppliedJurorEmail) {
+        jdbcTemplate.update("UPDATE juror_mod.juror SET h_email = ?, responded = false WHERE juror_number = ?",
+            existingJurorEmail, THIRD_PARTY_JUROR_NUMBER);
+        jdbcTemplate.update("UPDATE juror_mod.juror_pool SET status = ? WHERE juror_number = ? AND is_active = true",
+            IJurorStatus.SUMMONED, THIRD_PARTY_JUROR_NUMBER);
+        jdbcTemplate.update("UPDATE juror_mod.juror_response SET thirdparty_reason = ?, thirdparty_fname = ?, "
+            + "thirdparty_lname = ?, relationship = ?, thirdparty_other_reason = ?, email_address = ?, "
+            + "email = ?, juror_email_details = ? WHERE juror_number = ? AND reply_type = ?",
+            "other", "Third", "Party", "Friend", "Helping with response", "third-party@example.com",
+            suppliedJurorEmail == null ? "third-party@example.com" : suppliedJurorEmail,
+            suppliedJurorEmail != null, THIRD_PARTY_JUROR_NUMBER, "Digital");
+    }
+
+    private void processThirdPartyDeferral(DeferralDecision decision) {
+        DeferralRequestDto requestDto = decision == DeferralDecision.GRANT
+            ? createGrantDeferralDecisionDto(THIRD_PARTY_JUROR_NUMBER, "B")
+            : createDeferralDecisionDto(THIRD_PARTY_JUROR_NUMBER, "B");
+
+        ResponseEntity<String> response = restTemplate.exchange(
+            new RequestEntity<>(requestDto, httpHeaders, HttpMethod.PUT,
+                URI.create("/api/v1/moj/deferral-response/juror/" + THIRD_PARTY_JUROR_NUMBER)), String.class);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
+
+    private void assertThirdPartyDeferralOutcome(DeferralDecision decision, String expectedPreference,
+                                                String expectedJurorEmail) {
+        executeInTransaction(() -> {
+            Juror juror = jurorRepository.findById(THIRD_PARTY_JUROR_NUMBER).orElseThrow();
+            assertThat(juror.getDbdPreference()).isEqualTo(expectedPreference);
+            assertThat(juror.getEmail()).isEqualTo(expectedJurorEmail);
+            assertThat(juror.isResponded()).isTrue();
+            DigitalResponse response = digitalResponseRepository.findByJurorNumber(THIRD_PARTY_JUROR_NUMBER);
+            assertThat(response.getProcessingStatus()).isEqualTo(ProcessingStatus.CLOSED);
+            assertThat(response.getProcessingComplete()).isTrue();
+            assertThat(response.getCompletedAt()).isNotNull();
+            JurorPool jurorPool = jurorPoolRepository.findByJurorJurorNumberAndIsActiveAndOwner(
+                THIRD_PARTY_JUROR_NUMBER, true, "400");
+            assertThat(jurorPool.getStatus().getStatus())
+                .isEqualTo(decision == DeferralDecision.GRANT ? IJurorStatus.DEFERRED : IJurorStatus.RESPONDED);
+            boolean paper = "Paper".equals(expectedPreference);
+            assertThat(jurorHistoryRepository.findByJurorNumberOrderById(THIRD_PARTY_JUROR_NUMBER))
+                .filteredOn(history -> "Communication preference changed".equals(history.getOtherInformation()))
+                .hasSize(paper ? 1 : 0);
+            List<BulkPrintData> communications = bulkPrintDataRepository.findByJurorNo(THIRD_PARTY_JUROR_NUMBER);
+            assertThat(communications).hasSize(1);
+            BulkPrintData communication = communications.getFirst();
+            FormCode expectedForm = decision == DeferralDecision.GRANT
+                ? FormCode.ENG_DEFERRAL : FormCode.ENG_DEFERRALDENIED;
+            assertThat(communication.getFormAttribute().getFormType()).isEqualTo(expectedForm.getCode());
+            assertThat(communication.getCommunicationChannel())
+                .isEqualTo(paper ? CommunicationChannel.LETTER : CommunicationChannel.EMAIL);
+            assertThat(communication.isDigitalComms()).isEqualTo(!paper);
+            assertThat(communication.isExtractedFlag()).isEqualTo(!paper);
+            assertThat(communication.getEmailStatus()).isEqualTo(paper ? null : EmailStatus.PENDING);
+        });
+    }
 
     private DeferralRequestDto createDeferralDecisionDto(String jurorNumber,
                                                          String deferralReason) {
