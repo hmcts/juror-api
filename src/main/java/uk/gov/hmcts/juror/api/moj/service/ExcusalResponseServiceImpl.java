@@ -19,6 +19,7 @@ import uk.gov.hmcts.juror.api.moj.domain.JurorStatus;
 import uk.gov.hmcts.juror.api.moj.enumeration.CommunicationChannel;
 import uk.gov.hmcts.juror.api.moj.enumeration.ExcusalCodeEnum;
 import uk.gov.hmcts.juror.api.moj.enumeration.HistoryCodeMod;
+import uk.gov.hmcts.juror.api.moj.enumeration.ReplyMethod;
 import uk.gov.hmcts.juror.api.moj.exception.ExcusalResponseException;
 import uk.gov.hmcts.juror.api.moj.repository.JurorHistoryRepository;
 import uk.gov.hmcts.juror.api.moj.repository.JurorPoolRepository;
@@ -87,6 +88,9 @@ public class ExcusalResponseServiceImpl implements ExcusalResponseService {
                 sendExcusalLetter(jurorPool, jurorNumber);
             }
         } else {
+            if (excusalDecisionDto.getReplyMethod() == ReplyMethod.DIGITAL) {
+                jurorResponseService.applyPaperCommunicationFallback(jurorPool);
+            }
             refuseExcusalForJuror(payload, excusalDecisionDto, jurorPool);
         }
     }
