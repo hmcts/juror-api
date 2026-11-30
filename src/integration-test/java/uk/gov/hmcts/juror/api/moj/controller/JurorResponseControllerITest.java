@@ -72,7 +72,8 @@ import static org.springframework.http.HttpStatus.OK;
  */
 
 @ExtendWith(SpringExtension.class)
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+                properties = "feature-flags.flags.digital-by-default=true")
 @DisplayName("Controller: /api/v1/moj/juror-response/")
 @SuppressWarnings({
     "java:S2259",
@@ -948,6 +949,193 @@ class JurorResponseControllerITest extends AbstractIntegrationTest {
             assertThat(actual.getDateReceived()).as("Date received should be " + dateReceived)
                 .isEqualTo(dateReceived);
         }
+    }
+
+    @Nested
+    @DisplayName("Mark third-party DBD response as responded")
+    @Sql({
+        "/db/mod/truncate.sql",
+        "/db/truncate.sql",
+        "/db/standing_data.sql",
+        "/db/JurorResponseITest.updateResponseStatus.sql",
+        "/db/JurorResponseITest.updateResponseStatusDbdThirdParty.sql"
+    })
+    class UpdateThirdPartyDbdResponseStatus {
+        @Test
+        void markThirdPartyDbdJurorAsRespondedWithoutEmailUsesPaper() {
+            String jurorNumber = "644892530";
+
+            BureauResponseStatusUpdateDto request =
+                BureauResponseStatusUpdateDto.builder()
+                    .status(ProcessingStatus.CLOSED)
+                    .version(0)
+                    .build();
+
+            sendRequestAndValidateRequest(
+                createJwt("testlogin", "400"),
+                request,
+                "Officer completes a third-party DBD response without a juror email",
+                URI.create(
+                    "/api/v1/moj/juror-response/update-status/" + jurorNumber
+                )
+            );
+
+            executeInTransaction(() -> {
+                Juror juror = jurorRepository.findById(jurorNumber).orElseThrow();
+
+                assertThat(juror.getDbdPreference()).isEqualTo("Paper");
+                assertThat(juror.getEmail()).isNull();
+                assertThat(juror.isResponded()).isTrue();
+
+                DigitalResponse response =
+                    jurorDigitalResponseRepository.findByJurorNumber(jurorNumber);
+
+                assertThat(response.getProcessingStatus())
+                    .isEqualTo(ProcessingStatus.CLOSED);
+                assertThat(response.getProcessingComplete()).isTrue();
+                assertThat(response.getCompletedAt()).isNotNull();
+
+                JurorPool jurorPool =
+                    jurorPoolRepository.findByJurorJurorNumberAndIsActiveAndOwner(
+                        jurorNumber, true, "400"
+                    );
+
+                assertThat(jurorPool.getStatus().getStatus())
+                    .isEqualTo(IJurorStatus.RESPONDED);
+
+                assertThat(
+                    jurorHistoryRepository.findByJurorNumberOrderById(jurorNumber)
+                )
+                    .filteredOn(history ->
+                        "Communication preference changed".equals(
+                            history.getOtherInformation()
+                        )
+                    )
+                    .hasSize(1);
+            });
+        }
+
+        @Test
+        void markThirdPartyDbdJurorAsRespondedWithSuppliedEmailKeepsDigital() {
+            String jurorNumber = "644892530";
+
+            int updatedRows = jdbcTemplate.update(
+                "UPDATE juror_mod.juror_response SET juror_email_details = true, email = ? "
+                    + "WHERE juror_number = ? AND reply_type = ?",
+                "juror@example.com", jurorNumber, "Digital"
+            );
+            assertThat(updatedRows).isEqualTo(1);
+
+            BureauResponseStatusUpdateDto request =
+                BureauResponseStatusUpdateDto.builder()
+                    .status(ProcessingStatus.CLOSED)
+                    .version(0)
+                    .build();
+
+            sendRequestAndValidateRequest(
+                createJwt("testlogin", "400"),
+                request,
+                "Officer completes a third-party DBD response with a supplied juror email",
+                URI.create(
+                    "/api/v1/moj/juror-response/update-status/" + jurorNumber
+                )
+            );
+
+            executeInTransaction(() -> {
+                Juror juror = jurorRepository.findById(jurorNumber).orElseThrow();
+
+                assertThat(juror.getDbdPreference()).isEqualTo("Digital");
+                assertThat(juror.getEmail()).isEqualTo("juror@example.com");
+                assertThat(juror.isResponded()).isTrue();
+
+                DigitalResponse response =
+                    jurorDigitalResponseRepository.findByJurorNumber(jurorNumber);
+
+                assertThat(response.getProcessingStatus())
+                    .isEqualTo(ProcessingStatus.CLOSED);
+                assertThat(response.getProcessingComplete()).isTrue();
+                assertThat(response.getCompletedAt()).isNotNull();
+
+                JurorPool jurorPool =
+                    jurorPoolRepository.findByJurorJurorNumberAndIsActiveAndOwner(
+                        jurorNumber, true, "400"
+                    );
+
+                assertThat(jurorPool.getStatus().getStatus())
+                    .isEqualTo(IJurorStatus.RESPONDED);
+
+                assertThat(
+                    jurorHistoryRepository.findByJurorNumberOrderById(jurorNumber)
+                )
+                    .filteredOn(history ->
+                        "Communication preference changed".equals(
+                            history.getOtherInformation()
+                        )
+                    )
+                    .isEmpty();
+            });
+        }
+
+        @Test
+        void markThirdPartyDbdJurorAsRespondedWithExistingEmailKeepsDigital() {
+            String jurorNumber = "644892530";
+
+            int updatedRows = jdbcTemplate.update(
+                "UPDATE juror_mod.juror SET h_email = ? WHERE juror_number = ?",
+                "existing@example.com", jurorNumber
+            );
+            assertThat(updatedRows).isEqualTo(1);
+
+            BureauResponseStatusUpdateDto request =
+                BureauResponseStatusUpdateDto.builder()
+                    .status(ProcessingStatus.CLOSED)
+                    .version(0)
+                    .build();
+
+            sendRequestAndValidateRequest(
+                createJwt("testlogin", "400"),
+                request,
+                "Officer completes a third-party DBD response with an existing juror email",
+                URI.create(
+                    "/api/v1/moj/juror-response/update-status/" + jurorNumber
+                )
+            );
+
+            executeInTransaction(() -> {
+                Juror juror = jurorRepository.findById(jurorNumber).orElseThrow();
+
+                assertThat(juror.getDbdPreference()).isEqualTo("Digital");
+                assertThat(juror.getEmail()).isEqualTo("existing@example.com");
+                assertThat(juror.isResponded()).isTrue();
+
+                DigitalResponse response =
+                    jurorDigitalResponseRepository.findByJurorNumber(jurorNumber);
+
+                assertThat(response.getProcessingStatus())
+                    .isEqualTo(ProcessingStatus.CLOSED);
+                assertThat(response.getProcessingComplete()).isTrue();
+                assertThat(response.getCompletedAt()).isNotNull();
+
+                JurorPool jurorPool =
+                    jurorPoolRepository.findByJurorJurorNumberAndIsActiveAndOwner(
+                        jurorNumber, true, "400"
+                    );
+
+                assertThat(jurorPool.getStatus().getStatus())
+                    .isEqualTo(IJurorStatus.RESPONDED);
+
+                assertThat(
+                    jurorHistoryRepository.findByJurorNumberOrderById(jurorNumber)
+                )
+                    .filteredOn(history ->
+                        "Communication preference changed".equals(
+                            history.getOtherInformation()
+                        )
+                    )
+                    .isEmpty();
+            });
+        }
+
     }
 
     private void assertTemplateExchange(JurorPersonalDetailsDto jurorPersonalDetailsDto, String jurorNumber,
