@@ -2,14 +2,18 @@ package uk.gov.hmcts.juror.api.moj.service.summonsmanagement;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import uk.gov.hmcts.juror.api.config.FeatureFlagConfigurationProperties;
 import uk.gov.hmcts.juror.api.config.bureau.BureauJwtPayload;
 import uk.gov.hmcts.juror.api.juror.domain.ProcessingStatus;
 import uk.gov.hmcts.juror.api.moj.controller.request.JurorPaperResponseDto;
 import uk.gov.hmcts.juror.api.moj.controller.request.JurorPersonalDetailsDto;
+import uk.gov.hmcts.juror.api.moj.domain.Juror;
 import uk.gov.hmcts.juror.api.moj.domain.JurorPool;
 import uk.gov.hmcts.juror.api.moj.domain.User;
 import uk.gov.hmcts.juror.api.moj.domain.jurorresponse.AbstractJurorResponse;
@@ -23,6 +27,7 @@ import uk.gov.hmcts.juror.api.moj.repository.jurorresponse.JurorCommonResponseRe
 import uk.gov.hmcts.juror.api.moj.repository.jurorresponse.JurorDigitalResponseRepositoryMod;
 import uk.gov.hmcts.juror.api.moj.repository.jurorresponse.JurorPaperResponseRepositoryMod;
 import uk.gov.hmcts.juror.api.moj.repository.jurorresponse.JurorResponseAuditRepositoryMod;
+import uk.gov.hmcts.juror.api.moj.service.JurorHistoryService;
 import uk.gov.hmcts.juror.api.moj.service.StraightThroughProcessorService;
 import uk.gov.hmcts.juror.api.moj.service.SummonsReplyMergeService;
 import uk.gov.hmcts.juror.api.moj.service.report.SummonsRepliesReportService;
@@ -35,6 +40,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Optional;
 
+import static uk.gov.hmcts.juror.api.config.FeatureFlagConfigurationProperties.DIGITAL_BY_DEFAULT_FEATURE_FLAG;
 import static uk.gov.hmcts.juror.api.moj.utils.DataUtils.getJurorDigitalResponse;
 import static uk.gov.hmcts.juror.api.moj.utils.DataUtils.getJurorPaperResponse;
 import static uk.gov.hmcts.juror.api.moj.utils.DataUtils.hasValueChanged;
@@ -53,6 +59,8 @@ public class JurorResponseServiceImpl implements JurorResponseService {
     private final JurorResponseAuditRepositoryMod jurorResponseAuditRepositoryMod;
     private final UserRepository userRepository;
     private final SummonsReplyMergeService mergeService;
+    private final FeatureFlagConfigurationProperties featureFlags;
+    private final JurorHistoryService jurorHistoryService;
 
     @Override
     @Transactional
@@ -422,5 +430,48 @@ public class JurorResponseServiceImpl implements JurorResponseService {
         } else if (jurorResponse instanceof PaperResponse paperResponse) {
             mergeService.mergePaperResponse(paperResponse, auditorUsername);
         }
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void applyPaperCommunicationFallback(JurorPool jurorPool) {
+        DigitalResponse digitalResponse =
+            jurorDigitalResponseRepository.findByJurorNumber(jurorPool.getJurorNumber());
+
+        applyPaperCommunicationFallback(jurorPool, digitalResponse);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void applyPaperCommunicationFallback(JurorPool jurorPool, DigitalResponse digitalResponse) {
+        if (digitalResponse == null
+            || StringUtils.isBlank(digitalResponse.getThirdPartyReason())
+            || !featureFlags.isEnabled(DIGITAL_BY_DEFAULT_FEATURE_FLAG)
+            || !JurorPoolUtils.isDigitalByDefault(jurorPool)) {
+            return;
+        }
+
+        Juror juror = jurorPool.getJuror();
+
+        if (ReplyMethod.PAPER.getDescription().equalsIgnoreCase(juror.getDbdPreference())) {
+            return;
+        }
+
+        if (StringUtils.isNotBlank(juror.getEmail()) || hasJurorEmailInResponse(digitalResponse)) {
+            return;
+        }
+
+        juror.setDbdPreference(ReplyMethod.PAPER.getDescription());
+
+        jurorHistoryService.createEditChangeOfPersonalDetailsHistory(
+            jurorPool,
+            juror.getJurorNumber(),
+            jurorPool.getPoolNumber(),
+            "Communication preference changed");
+    }
+
+    private boolean hasJurorEmailInResponse(DigitalResponse digitalResponse) {
+        return Boolean.TRUE.equals(digitalResponse.getJurorEmailDetails())
+            && StringUtils.isNotBlank(digitalResponse.getEmail());
     }
 }

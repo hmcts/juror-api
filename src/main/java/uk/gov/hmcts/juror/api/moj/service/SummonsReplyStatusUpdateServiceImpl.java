@@ -288,7 +288,7 @@ public class SummonsReplyStatusUpdateServiceImpl implements SummonsReplyStatusUp
             jurorAuditChangeService.initChangedPropertyMap(juror, jurorResponse);
 
         // Once the old juror data is stored, the juror record can now be updated using the new summons reply data
-        updateJurorFromSummonsReply(jurorResponse, juror, jurorPool.getCourt().getLocCode());
+        updateJurorFromSummonsReply(jurorResponse, jurorPool);
 
         // Flag the juror paper response as completed (cannot re-copy to pool)
         markSummonReplyAsCompleted(jurorResponse);
@@ -609,8 +609,9 @@ public class SummonsReplyStatusUpdateServiceImpl implements SummonsReplyStatusUp
     }
 
     @SuppressWarnings({"PMD.NPathComplexity", "PMD.CognitiveComplexity"})
-    private void updateJurorFromSummonsReply(AbstractJurorResponse updatedDetails, Juror juror,
-                                             String locCode) {
+    private void updateJurorFromSummonsReply(AbstractJurorResponse updatedDetails, JurorPool jurorPool) {
+        Juror juror = jurorPool.getJuror();
+        final String locCode = jurorPool.getCourt().getLocCode();
         log.trace("Juror: {}. Enter updateJurorPoolFromSummonsReply", juror.getJurorNumber());
 
         if (ObjectUtils.isEmpty(updatedDetails.getThirdPartyReason())) {
@@ -627,7 +628,7 @@ public class SummonsReplyStatusUpdateServiceImpl implements SummonsReplyStatusUp
                                      EMAIL, DATE_OF_BIRTH);
 
             if (TRUE.equals(updatedDetails.getJurorEmailDetails())
-                && updatedDetails.getEmail() != null && !updatedDetails.getEmail().isEmpty()) {
+                && StringUtils.isNotBlank(updatedDetails.getEmail())) {
                 juror.setEmail(updatedDetails.getEmail());
             }
 
@@ -679,6 +680,10 @@ public class SummonsReplyStatusUpdateServiceImpl implements SummonsReplyStatusUp
             juror.setWelsh(null);
         } else {
             juror.setWelsh(null);
+        }
+
+        if (updatedDetails instanceof DigitalResponse digitalResponse) {
+            jurorResponseService.applyPaperCommunicationFallback(jurorPool, digitalResponse);
         }
 
         jurorRepository.save(juror);
