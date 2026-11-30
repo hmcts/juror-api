@@ -5,6 +5,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
@@ -773,6 +774,44 @@ class ExcusalResponseServiceImplTest {
         verify(emailDataService, times(1)).emailExcusalGrantedLetter(jurorPool);
         verify(printDataService, never()).printExcusalLetter(any());
         verify(jurorHistoryService, never()).createExcusedLetter(any(), eq(CommunicationChannel.LETTER));
+    }
+
+    @Test
+    void refuseDigitalExcusalAppliesPaperFallbackBeforeSavingAndQueuingLetter() {
+        TestUtils.mockBureauUser();
+        final BureauJwtPayload payload = TestUtils.createJwt("400", "SOME_USER");
+        ExcusalDecisionDto decision = createTestExcusalDecisionRequest();
+        decision.setReplyMethod(ReplyMethod.DIGITAL);
+        JurorPool jurorPool = createTestJurorPool("400", JUROR_NUMBER);
+        jurorPool.getJuror().setDigitalByDefault(true);
+        jurorPool.getJuror().setDbdPreference("Digital");
+        jurorPool.getCourt().setDigitalByDefault(true);
+        Mockito.doReturn(true).when(featureFlags).isEnabled(DIGITAL_BY_DEFAULT_FEATURE_FLAG);
+        Mockito.doReturn(jurorPool).when(jurorPoolService).getJurorPoolFromUser(JUROR_NUMBER);
+        Mockito.doAnswer(invocation -> {
+            jurorPool.getJuror().setDbdPreference("Paper");
+            return null;
+        }).when(jurorResponseService).applyPaperCommunicationFallback(jurorPool);
+
+        excusalResponseService.respondToExcusalRequest(payload, decision, JUROR_NUMBER);
+
+        InOrder order = Mockito.inOrder(jurorResponseService, jurorRepository, printDataService);
+        order.verify(jurorResponseService).applyPaperCommunicationFallback(jurorPool);
+        order.verify(jurorRepository).save(jurorPool.getJuror());
+        order.verify(printDataService).printExcusalDeniedLetter(jurorPool);
+        verify(emailDataService, never()).emailExcusalDeniedLetter(any(), any());
+        verify(jurorResponseService, never()).setResponseProcessingStatusToClosed(any());
+    }
+
+    @Test
+    void refusePaperExcusalDoesNotApplyDigitalFallback() {
+        TestUtils.mockBureauUser();
+        BureauJwtPayload payload = TestUtils.createJwt("400", "SOME_USER");
+
+        excusalResponseService.respondToExcusalRequest(payload, createTestExcusalDecisionRequest(), JUROR_NUMBER);
+
+        verify(jurorResponseService, never()).applyPaperCommunicationFallback(any(JurorPool.class));
+        verify(printDataService).printExcusalDeniedLetter(any());
     }
 
     private void verifyHappyRefuseJurorPoolPath(int jurorHistoryRepositoryTimes, boolean shouldCreateNonExcusedLetter) {
