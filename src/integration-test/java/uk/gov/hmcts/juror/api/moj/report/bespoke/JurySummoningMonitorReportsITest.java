@@ -3,6 +3,8 @@ package uk.gov.hmcts.juror.api.moj.report.bespoke;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.TestRestTemplate;
@@ -65,6 +67,37 @@ class JurySummoningMonitorReportsITest extends AbstractControllerIntegrationTest
     @Override
     protected JurySummoningMonitorReportRequest getValidPayload() {
         return null;
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"POOL", "COURT"})
+    @Sql(scripts = {
+        "/db/truncate.sql",
+        "/db/mod/truncate.sql",
+        "/db/mod/reports/JurySummoningMonitor_typical.sql"
+    }, statements = {
+        "UPDATE juror_mod.juror SET excusal_code = 'SE' "
+            + "WHERE juror_number IN ('641500001', '641500002')",
+        "UPDATE juror_mod.juror_pool SET status = 5 WHERE juror_number = '641500001'",
+        "UPDATE juror_mod.juror_pool SET status = 7 WHERE juror_number = '641500002'"
+    })
+    void reportsSocialEngagementForExcusedJurors(String searchBy) {
+        JurySummoningMonitorReportRequest payload = JurySummoningMonitorReportRequest.builder()
+            .searchBy(searchBy)
+            .poolNumber("POOL".equals(searchBy) ? "415240801" : null)
+            .courtLocCodes(List.of("415"))
+            .fromDate("COURT".equals(searchBy) ? LocalDate.of(2024, 8, 5) : null)
+            .toDate("COURT".equals(searchBy) ? LocalDate.of(2024, 8, 5) : null)
+            .build();
+
+        testBuilder()
+            .payload(payload)
+            .triggerValid()
+            .responseConsumer(response -> {
+                Assertions.assertThat(response.getSocialEngagement()).isEqualTo(1);
+                Assertions.assertThat(response.getTotalExcused()).isEqualTo(4);
+                Assertions.assertThat(response.getExcused()).isEqualTo(4);
+            });
     }
 
     @Test

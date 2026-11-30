@@ -6,6 +6,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import uk.gov.hmcts.juror.api.TestUtils;
 import uk.gov.hmcts.juror.api.juror.domain.CourtLocation;
 import uk.gov.hmcts.juror.api.moj.controller.reports.request.JurySummoningMonitorReportRequest;
@@ -23,6 +25,8 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -59,6 +63,49 @@ class JurySummoningMonitorReportServiceImplTest {
         TestUtils.setUpMockAuthentication("415", "TEST_USER", "1", List.of("415"));
     }
 
+
+    @ParameterizedTest
+    @ValueSource(strings = {"POOL", "COURT"})
+    @SneakyThrows
+    void reportsSocialEngagementAndIncludesItInExcusedTotal(String searchBy) {
+        String poolNumber = "415230701";
+        CourtLocation court = setupCourt("415", "415");
+        JurySummoningMonitorReportRequest request = JurySummoningMonitorReportRequest.builder()
+            .searchBy(searchBy)
+            .poolNumber(poolNumber)
+            .allCourts(true)
+            .fromDate(LocalDate.of(2024, 4, 19))
+            .toDate(LocalDate.of(2024, 5, 20))
+            .build();
+        List<String> values = new ArrayList<>(Collections.nCopies(45, "0"));
+        values.set(39, "2");
+        values.set(41, "3");
+        values.set(44, "4");
+        String result = String.join(",", values);
+
+        if ("POOL".equals(searchBy)) {
+            when(poolRequestRepository.findByPoolNumber(poolNumber)).thenReturn(Optional.of(PoolRequest.builder()
+                .courtLocation(court)
+                .poolNumber(poolNumber)
+                .poolType(new PoolType("CRO", "Crown Court"))
+                .returnDate(LocalDate.of(2024, 5, 13))
+                .build()));
+            when(jurorPoolRepository.getJurySummoningMonitorReportByPool(poolNumber)).thenReturn(result);
+        } else {
+            when(courtQueriesRepository.getAllCourtLocCodes(false)).thenReturn(List.of("415"));
+            when(jurorPoolRepository.getJurySummoningMonitorReportByCourt("415", request.getFromDate(),
+                request.getToDate())).thenReturn(result);
+        }
+
+        JurySummoningMonitorReportResponse response =
+            jurySummoningMonitorReportService.viewJurySummoningMonitorReport(request);
+
+        assertThat(response.getSocialEngagement()).isEqualTo(4);
+        assertThat(response.getPersonalEngagement()).isEqualTo(2);
+        assertThat(response.getAwaitingInformation()).isEqualTo(3);
+        assertThat(response.getTotalExcused()).isEqualTo(6);
+        assertThat(response.getExcused()).isEqualTo(6);
+    }
 
     @Nested
     @DisplayName("Jury summoning monitor report by Pool tests")
@@ -293,6 +340,7 @@ class JurySummoningMonitorReportServiceImplTest {
         assertThat(response.getMentalHealth()).isZero();
         assertThat(response.getOther()).isZero();
         assertThat(response.getPersonalEngagement()).isZero();
+        assertThat(response.getSocialEngagement()).isZero();
         assertThat(response.getPostponementOfService()).isZero();
         assertThat(response.getRecentlyServed()).isZero();
         assertThat(response.getExcusedByBureau()).isZero();
