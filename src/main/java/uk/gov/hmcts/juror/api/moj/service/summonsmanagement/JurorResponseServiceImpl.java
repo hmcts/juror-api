@@ -453,11 +453,15 @@ public class JurorResponseServiceImpl implements JurorResponseService {
 
         Juror juror = jurorPool.getJuror();
 
+        if (hasJurorEmailInResponse(digitalResponse)) {
+            juror.setEmail(digitalResponse.getEmail());
+        }
+
         if (ReplyMethod.PAPER.getDescription().equalsIgnoreCase(juror.getDbdPreference())) {
             return;
         }
 
-        if (StringUtils.isNotBlank(juror.getEmail()) || hasJurorEmailInResponse(digitalResponse)) {
+        if (StringUtils.isNotBlank(juror.getEmail())) {
             return;
         }
 
