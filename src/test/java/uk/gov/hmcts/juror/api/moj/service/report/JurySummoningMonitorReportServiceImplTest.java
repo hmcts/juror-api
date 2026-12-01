@@ -69,8 +69,8 @@ class JurySummoningMonitorReportServiceImplTest {
     @SneakyThrows
     void reportsSocialEngagementAndIncludesItInExcusedTotal(String searchBy) {
         String poolNumber = "415230701";
-        CourtLocation court = setupCourt("415", "415");
-        JurySummoningMonitorReportRequest request = JurySummoningMonitorReportRequest.builder()
+        final CourtLocation court = setupCourt("415", "415");
+        final JurySummoningMonitorReportRequest request = JurySummoningMonitorReportRequest.builder()
             .searchBy(searchBy)
             .poolNumber(poolNumber)
             .allCourts(true)
