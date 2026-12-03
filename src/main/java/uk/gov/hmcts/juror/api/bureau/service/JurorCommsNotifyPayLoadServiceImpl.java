@@ -172,6 +172,15 @@ public class JurorCommsNotifyPayLoadServiceImpl implements JurorCommsNotifyPayLo
         return map;
     }
 
+    private static void setTemporaryCourtLocation(JurorPool juror, NotifyTemplateMapperMod.Context context) {
+        if (juror.getCourt() != null && TAUNTON_LOC_CODE.equals(juror.getCourt().getLocCode())) {
+            log.debug("Letter Comms for Taunton court, setting temporary court details");
+            context.setTemporaryCourtName(TemporaryCourtName.TAUNTON.getTemporaryCourtName());
+            context.setTemporaryCourtAddress(TemporaryCourtAddress.TAUNTON.getTemporaryCourtAddress());
+            context.setTemporaryCourtPhone(TemporaryCourtPhone.TAUNTON.getTemporaryCourtPhone());
+        }
+    }
+
     /**
      * Establishes the mapping for the required fields required for the given templateId.
      *
@@ -186,7 +195,7 @@ public class JurorCommsNotifyPayLoadServiceImpl implements JurorCommsNotifyPayLo
         log.trace("payloadService-reflection generating payloadMap. fields {}", fields.size());
 
         NotifyTemplateMapperMod.Context context = NotifyTemplateMapperMod.Context.from(jurorPool,"Temporary Court Name",
-                                                                                       "Temporary Court Address","Temporary Court Phone");
+            "Temporary Court Address","Temporary Court Phone");
 
         setTemporaryCourtLocation(jurorPool, context);
 
