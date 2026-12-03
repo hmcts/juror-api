@@ -1,7 +1,7 @@
 package uk.gov.hmcts.juror.api.moj.service;
 
+import org.junit.After;
 import org.junit.Test;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.runner.RunWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -43,7 +43,7 @@ public class DeletePoolServiceTest {
     @InjectMocks
     DeletePoolServiceImpl deletePoolService;
 
-    @AfterEach
+    @After
     public void afterEach() {
         TestUtils.afterAll();
     }
@@ -83,6 +83,66 @@ public class DeletePoolServiceTest {
 
         Mockito.verify(poolRequestRepository, Mockito.times(1)).isActive(poolNumber);
         Mockito.verify(poolHistoryRepository, Mockito.never()).save(Mockito.any());
+    }
+
+    @Test
+    public void testDeleteOtherCourtsInactivePoolForbidden() {
+        assertForeignPoolRejected("416");
+    }
+
+    @Test
+    public void testDeleteBureauInactivePoolForbidden() {
+        assertForeignPoolRejected("400");
+    }
+
+    private void assertForeignPoolRejected(String poolOwner) {
+        final String poolNumber = "416220101";
+        mockSecurity("415", UserType.COURT, Role.MANAGER);
+        PoolRequest pool = new PoolRequest();
+        pool.setOwner(poolOwner);
+        Mockito.when(poolRequestRepository.findByPoolNumber(poolNumber)).thenReturn(Optional.of(pool));
+
+        assertThatExceptionOfType(PoolDeleteException.InsufficientPermission.class)
+            .isThrownBy(() -> deletePoolService.deletePool(poolNumber));
+
+        Mockito.verify(poolRequestRepository, Mockito.never()).deletePoolRequestByPoolNumber(Mockito.any());
+        Mockito.verifyNoInteractions(jurorPoolRepository, poolHistoryRepository);
+    }
+
+    @Test
+    public void testDeleteOwnInactivePool() {
+        final String poolNumber = "415220101";
+        mockSecurity("415", UserType.COURT, Role.MANAGER);
+        CourtLocation court = new CourtLocation();
+        court.setVotersLock(0);
+        PoolRequest pool = new PoolRequest();
+        pool.setPoolNumber(poolNumber);
+        pool.setOwner("415");
+        pool.setCourtLocation(court);
+        Mockito.when(poolRequestRepository.findByPoolNumber(poolNumber)).thenReturn(Optional.of(pool));
+
+        deletePoolService.deletePool(poolNumber);
+
+        Mockito.verify(poolRequestRepository).deletePoolRequestByPoolNumber(poolNumber);
+        Mockito.verify(poolHistoryRepository).save(Mockito.any());
+    }
+
+    @Test
+    public void testBureauDeleteCourtOwnedPool() {
+        final String poolNumber = "415220101";
+        mockSecurity("400", UserType.BUREAU, Role.MANAGER);
+        CourtLocation court = new CourtLocation();
+        court.setVotersLock(0);
+        PoolRequest pool = new PoolRequest();
+        pool.setPoolNumber(poolNumber);
+        pool.setOwner("415");
+        pool.setCourtLocation(court);
+        Mockito.when(poolRequestRepository.findByPoolNumber(poolNumber)).thenReturn(Optional.of(pool));
+
+        deletePoolService.deletePool(poolNumber);
+
+        Mockito.verify(poolRequestRepository).deletePoolRequestByPoolNumber(poolNumber);
+        Mockito.verify(poolHistoryRepository).save(Mockito.any());
     }
 
     @Test
