@@ -8,6 +8,7 @@ buildscript {
         postgresVersion = '42.7.14'  // upgraded from 42.7.12 - CVE-2026-54291 fix
         envers = '3.5.13'
         jwtVersion = '0.13.0'
+        bucket4jVersion = '8.21.0'
         mockitoVersion = '5.24.0'
         httpclient5Version = '5.6.4'
         httpcore5Version = '5.4.3'
@@ -127,6 +128,10 @@ dependencies {
   implementation group: 'org.postgresql', name: 'postgresql', version: "${postgresVersion}"
   implementation "org.flywaydb:flyway-database-postgresql:${flywayVersion}"
   implementation "org.flywaydb:flyway-core:${flywayVersion}"
+
+  implementation "com.bucket4j:bucket4j_jdk17-redis-common:${bucket4jVersion}"
+  implementation "com.bucket4j:bucket4j_jdk17-lettuce:${bucket4jVersion}"
+  implementation "io.lettuce:lettuce-core"
 
   implementation "io.jsonwebtoken:jjwt-api:${jwtVersion}"
   implementation 'javax.mail:mail:1.4.7'

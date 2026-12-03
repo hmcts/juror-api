@@ -49,6 +49,14 @@ feature-flags:
   flags:
     digital-by-default: ${DIGITAL_BY_DEFAULT:false}
 
+rate-limit:
+  enabled: ${RATE_LIMIT_ENABLED:true}
+  observe-only: ${RATE_LIMIT_OBSERVE_ONLY:false}
+  redis-url: ${RATE_LIMIT_REDIS_URL:}
+  capacity: ${RATE_LIMIT_CAPACITY:2}
+  refill-period: ${RATE_LIMIT_REFILL_PERIOD:1m}
+  redis-timeout: ${RATE_LIMIT_REDIS_TIMEOUT:500ms}
+
 server:
   error:
     include-message: never

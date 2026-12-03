@@ -52,6 +52,43 @@ export DB_USERNAME=juror
 ......
 ```
 
+## API rate limiting
+
+To enable the shared Bucket4j rate limiter, configure these environment variables on each API replica.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `RATE_LIMIT_OBSERVE_ONLY` | `false` | Counts traffic and logs rolling peaks. Takes precedence over enforcement. |
+| `RATE_LIMIT_ENABLED` | `false` | Enables rate limiting under `/api/v1/`, including authentication requests. |
+| `RATE_LIMIT_REDIS_URL` | | Redis connection URI. Use `redis://` locally or `rediss://` for TLS. Supply credentials through the deployment secret store. |
+| `RATE_LIMIT_CAPACITY` | `120` | Maximum burst per client address and number of tokens added over each refill period. |
+| `RATE_LIMIT_REFILL_PERIOD` | `1m` | Time to refill an empty bucket. Tokens refill gradually. |
+| `RATE_LIMIT_REDIS_TIMEOUT` | `500ms` | Redis connection and bucket operation timeout. |
+
+For discovery, set `RATE_LIMIT_OBSERVE_ONLY=true` and supply `RATE_LIMIT_REDIS_URL` to each replica.
+Leave `RATE_LIMIT_ENABLED=false`. The observer counts incoming `/api/v1/` requests before authentication and passes
+them through. All replicas share counts for total traffic, PNC status updates, comms triggers, and other API traffic.
+The observer sends buffered counts to Redis in the background. A Redis outage can leave gaps and is logged.
+
+Search application logs for `API traffic observation`. Each reported UTC minute includes its request total and
+the maximum rolling 1-, 10-, and 60-second counts ending in that minute, calculated from one-second counters.
+The reports wait ten seconds for replicas to flush their counts. Redis retains the aggregate counters for seven days.
+Keys contain time buckets, workload labels, and random instance markers. The observer uses its own
+`juror-api:traffic-observation:*` key prefix and needs Redis access to `EVAL`, `HSETNX`, `HINCRBY`, `EXPIRE`,
+`HGETALL`, and `SET`.
+
+When enforcement is enabled, all API paths share one bucket per address as reported by the servlet container. Forwarded headers are
+never read directly by the limiter. If the API is behind an ingress proxy, configure trusted proxy address
+handling before enabling the limiter so that clients do not share the ingress address's quota.
+
+An exhausted bucket returns HTTP `429` with `Retry-After` in seconds. If Redis is unavailable at startup,
+an enabled API instance fails to start. If Redis operations fail while the API is running, limited routes
+return HTTP `503`. Health and info routes are outside the filter mapping.
+
+Use a Redis database dedicated to the environment and keep the same settings across its replicas. Changing
+the capacity or refill period creates fresh buckets. Redis expires idle bucket keys after the bucket would
+have refilled, plus ten seconds.
+
 ## Database setup
 
 The application requires a Postgres database.
