@@ -341,6 +341,15 @@ class JurorExpenseControllerITest extends AbstractIntegrationTest {
         }
 
         @Test
+        void negativeJurorOwnedByAnotherCourt() {
+            httpHeaders.set(HttpHeaders.AUTHORIZATION, createJwt(COURT_USER, "416"));
+            ResponseEntity<String> response = template.exchange(new RequestEntity<>(
+                httpHeaders, GET, URI.create(toUrl("416", JUROR_NUMBER))), String.class);
+
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        }
+
+        @Test
         @DisplayName("200 Ok - Happy Path")
         void retrieveDefaultExpensesHappyPath() {
             final String jwt = createJwt(COURT_USER, COURT_LOCATION);
@@ -402,6 +411,32 @@ class JurorExpenseControllerITest extends AbstractIntegrationTest {
         String toUrl(String courtLocation, String jurorNumber) {
             return URL.replace("{loc_code}", courtLocation)
                 .replace("{juror_number}", jurorNumber);
+        }
+
+        @Test
+        void negativeJurorOwnedByAnotherCourt() {
+            httpHeaders.set(HttpHeaders.AUTHORIZATION, createJwt(COURT_USER, "416"));
+            RequestDefaultExpensesDto payload = new RequestDefaultExpensesDto();
+            payload.setFinancialLoss(new BigDecimal("99.99"));
+            payload.setDistanceTraveledMiles(40);
+            payload.setTravelTime(LocalTime.of(1, 15));
+            payload.setSmartCardNumber("99999999");
+            payload.setHasFoodAndDrink(false);
+            ResponseEntity<String> response = template.exchange(new RequestEntity<>(
+                payload, httpHeaders, POST, URI.create(toUrl("416", JUROR_NUMBER))), String.class);
+
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+            httpHeaders.set(HttpHeaders.AUTHORIZATION, createJwt(COURT_USER, COURT_LOCATION));
+            ResponseEntity<DefaultExpenseResponseDto> stored = template.exchange(new RequestEntity<>(
+                httpHeaders, GET, URI.create(toUrl(COURT_LOCATION, JUROR_NUMBER))), DefaultExpenseResponseDto.class);
+            assertThat(stored.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(stored.getBody()).isEqualTo(DefaultExpenseResponseDto.builder()
+                .smartCardNumber("12345678")
+                .financialLoss(new BigDecimal("39.12"))
+                .distanceTraveledMiles(6)
+                .travelTime(LocalTime.of(4, 30))
+                .claimingSubsistenceAllowance(true)
+                .build());
         }
 
         @Test
