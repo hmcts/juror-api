@@ -324,6 +324,7 @@ public class JurorAppearanceServiceImpl implements JurorAppearanceService {
 
         // confirm-attendance
         if (status == UpdateAttendanceStatus.CONFIRM_ATTENDANCE) {
+            SecurityUtil.validateCourtLocationPermitted(commonData.getLocationCode());
             return updateConfirmAttendance(commonData, request.getJuror());
         }
 
@@ -491,6 +492,7 @@ public class JurorAppearanceServiceImpl implements JurorAppearanceService {
     @Override
     public void markJurorAsAbsent(BureauJwtPayload payload,
                                   UpdateAttendanceDto.CommonData updateCommonData) {
+        SecurityUtil.validateCourtLocationPermitted(updateCommonData.getLocationCode());
         // 1. retrieve details of jurors who attended court for the given attendance date (checked-in)
         RetrieveAttendanceDetailsDto.CommonData retrieveCommonData = new RetrieveAttendanceDetailsDto.CommonData();
         retrieveCommonData.setAttendanceDate(updateCommonData.getAttendanceDate());
@@ -705,6 +707,11 @@ public class JurorAppearanceServiceImpl implements JurorAppearanceService {
         final String owner = SecurityUtil.getActiveOwner();
         final String locCode = request.getCommonData().getLocationCode();
 
+        CourtLocation courtLocation =
+            courtLocationRepository.findByLocCode(locCode)
+                .orElseThrow(() -> new MojException.NotFound("Court location not found", null));
+        validateCourtLocationOwner(courtLocation, owner);
+
         // see if there is an attendance record for the date to get the audit number
         String trialNumber = request.getTrialNumber();
         List<Appearance> appearances = appearanceRepository.findByLocCodeAndAttendanceDateAndTrialNumber(locCode,
@@ -726,9 +733,7 @@ public class JurorAppearanceServiceImpl implements JurorAppearanceService {
                 .findFirst().orElse(getAttendanceAuditNumber(juryAttendancePrefix));
         }
 
-        CourtLocation courtLocation =
-            courtLocationRepository.findByLocCode(locCode)
-                .orElseThrow(() -> new MojException.NotFound("Court location not found", null));
+
 
         request.getJuror().forEach(jurorNumber -> {
             // validate the juror record exists and user has ownership of the record
@@ -736,6 +741,7 @@ public class JurorAppearanceServiceImpl implements JurorAppearanceService {
 
             JurorPool jurorPool = JurorPoolUtils.getActiveJurorPool(jurorPoolRepository, jurorNumber,
                 courtLocation);
+            JurorPoolUtils.checkOwnershipForCurrentUser(jurorPool, owner);
 
             // get the juror appearance record if it exists
             Appearance appearance = getAppearance(jurorNumber, request.getCommonData().getAttendanceDate(), locCode)
@@ -1488,6 +1494,13 @@ public class JurorAppearanceServiceImpl implements JurorAppearanceService {
         return new UnconfirmedJurorResponseDto(unconfirmedJurorDataList);
     }
 
+    private static void validateCourtLocationOwner(CourtLocation courtLocation, String owner) {
+        if (!owner.equals(courtLocation.getOwner())) {
+            throw new MojException.Forbidden("Cannot access court details for this location "
+                + courtLocation.getLocCode(), null);
+        }
+    }
+
     @Override
     @Transactional
     public void confirmAttendance(ConfirmAttendanceDto request) {
@@ -1498,9 +1511,12 @@ public class JurorAppearanceServiceImpl implements JurorAppearanceService {
         final String locCode = request.getLocationCode();
         final String jurorNumber = request.getJurorNumber();
 
+
+
         CourtLocation courtLocation =
             courtLocationRepository.findByLocCode(locCode)
                 .orElseThrow(() -> new MojException.NotFound("Court location not found", null));
+        validateCourtLocationOwner(courtLocation, owner);
 
         // validate the juror record exists and user has ownership of the record
         validateJuror(owner, jurorNumber);
@@ -1513,6 +1529,7 @@ public class JurorAppearanceServiceImpl implements JurorAppearanceService {
 
         JurorPool jurorPool = JurorPoolUtils.getActiveJurorPool(jurorPoolRepository, jurorNumber,
             courtLocation);
+        JurorPoolUtils.checkOwnershipForCurrentUser(jurorPool, owner);
 
         // get the juror appearance record if it exists
         Appearance appearance = getAppearance(jurorNumber, request.getAttendanceDate(), locCode)
