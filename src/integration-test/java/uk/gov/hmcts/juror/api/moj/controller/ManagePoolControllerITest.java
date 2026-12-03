@@ -773,6 +773,18 @@ public class ManagePoolControllerITest extends AbstractIntegrationTest {
     }
 
     @Test
+    @Sql({"/db/mod/truncate.sql"})
+    public void testValidateMovementOtherSendingCourtForbidden() throws Exception {
+        httpHeaders.set(HttpHeaders.AUTHORIZATION, initCourtsJwt("416", List.of("416")));
+        JurorManagementRequestDto request = new JurorManagementRequestDto("415230701", "415", "435",
+            LocalDate.of(2023, 7, 17), Arrays.asList("111111111", "222222222"));
+        ResponseEntity<String> response = restTemplate.exchange(new RequestEntity<>(request, httpHeaders,
+            HttpMethod.PUT, URI.create("/api/v1/moj/manage-pool/movement/validation")), String.class);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+    }
+
+    @Test
     @Sql({"/db/mod/truncate.sql", "/db/ManagePoolController_initPoolMembersForTransfer.sql"})
     public void testValidateJurorsForTransferInvalidCourtLocation() throws Exception {
         initHeaders(Role.MANAGER);
@@ -782,8 +794,8 @@ public class ManagePoolControllerITest extends AbstractIntegrationTest {
         LocalDate targetServiceStartDate = LocalDate.of(2023, 7, 17);
         List<String> jurorNumbers = Arrays.asList("111111111", "222222222", "333333333", "444444444");
 
-        httpHeaders.set(HttpHeaders.AUTHORIZATION, initCourtsJwt(targetCourtLocation,
-            Collections.singletonList(targetCourtLocation)));
+        httpHeaders.set(HttpHeaders.AUTHORIZATION, initCourtsJwt(sourceCourtLocation,
+            Collections.singletonList(sourceCourtLocation)));
 
         JurorManagementRequestDto requestDto = new JurorManagementRequestDto(sourcePoolNumber,
             sourceCourtLocation, targetCourtLocation, targetServiceStartDate, jurorNumbers);
