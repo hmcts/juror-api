@@ -3046,6 +3046,29 @@ class JurorRecordServiceTest {
     @DisplayName("public void updateJurorToFailedToAttend(final String jurorNumber, final String poolNumber)")
     class UpdateJurorToFailedToAttend {
 
+        @BeforeEach
+        void mockCurrentCourt() {
+            TestUtils.mockCourtUser("415");
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"416", "400"})
+        void negativeOtherOwner(String owner) {
+            JurorPool jurorPool = mock(JurorPool.class);
+            when(jurorPool.getOwner()).thenReturn(owner);
+            when(jurorPoolRepository.findByJurorJurorNumberAndPoolPoolNumber(
+                TestConstants.VALID_JUROR_NUMBER, TestConstants.VALID_POOL_NUMBER)).thenReturn(jurorPool);
+
+            assertThrows(MojException.Forbidden.class, () -> jurorRecordService.updateJurorToFailedToAttend(
+                TestConstants.VALID_JUROR_NUMBER, TestConstants.VALID_POOL_NUMBER));
+
+            verify(jurorPool).getOwner();
+            verifyNoMoreInteractions(jurorPool);
+            verify(jurorPoolRepository, never()).save(any());
+            verifyNoInteractions(jurorStatusRepository, jurorAppearanceService, jurorHistoryService);
+        }
+
+
         @Test
         void typical() {
             JurorStatus failedToAttendStatus = new JurorStatus();
@@ -3056,6 +3079,7 @@ class JurorRecordServiceTest {
             JurorStatus status = mock(JurorStatus.class);
             when(status.getStatus()).thenReturn(IJurorStatus.RESPONDED);
             JurorPool jurorPool = mock(JurorPool.class);
+            when(jurorPool.getOwner()).thenReturn("415");
             when(jurorPool.getStatus()).thenReturn(status);
 
             Juror juror = mock(Juror.class);
@@ -3072,6 +3096,7 @@ class JurorRecordServiceTest {
 
             verify(jurorPool, times(1)).setStatus(failedToAttendStatus);
             verify(jurorPool, times(1)).getStatus();
+            verify(jurorPool).getOwner();
             verify(jurorPool, times(1)).getJuror();
             verify(jurorPoolRepository, times(1)).save(jurorPool);
             verify(jurorPoolRepository, times(1)).findByJurorJurorNumberAndPoolPoolNumber(
@@ -3109,6 +3134,7 @@ class JurorRecordServiceTest {
             JurorStatus status = mock(JurorStatus.class);
             when(status.getStatus()).thenReturn(IJurorStatus.JUROR);
             JurorPool jurorPool = mock(JurorPool.class);
+            when(jurorPool.getOwner()).thenReturn("415");
             when(jurorPool.getStatus()).thenReturn(status);
 
             Juror juror = mock(Juror.class);
@@ -3142,6 +3168,7 @@ class JurorRecordServiceTest {
             JurorStatus status = mock(JurorStatus.class);
             when(status.getStatus()).thenReturn(IJurorStatus.RESPONDED);
             JurorPool jurorPool = mock(JurorPool.class);
+            when(jurorPool.getOwner()).thenReturn("415");
             when(jurorPool.getStatus()).thenReturn(status);
 
             Juror juror = mock(Juror.class);
@@ -3181,6 +3208,7 @@ class JurorRecordServiceTest {
             JurorStatus status = mock(JurorStatus.class);
             when(status.getStatus()).thenReturn(IJurorStatus.RESPONDED);
             JurorPool jurorPool = mock(JurorPool.class);
+            when(jurorPool.getOwner()).thenReturn("415");
             when(jurorPool.getStatus()).thenReturn(status);
 
             Juror juror = mock(Juror.class);
