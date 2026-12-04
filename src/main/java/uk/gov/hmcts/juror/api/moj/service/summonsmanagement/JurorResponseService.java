@@ -2,6 +2,8 @@ package uk.gov.hmcts.juror.api.moj.service.summonsmanagement;
 
 import uk.gov.hmcts.juror.api.config.bureau.BureauJwtPayload;
 import uk.gov.hmcts.juror.api.moj.controller.request.JurorPersonalDetailsDto;
+import uk.gov.hmcts.juror.api.moj.domain.JurorPool;
+import uk.gov.hmcts.juror.api.moj.domain.jurorresponse.DigitalResponse;
 import uk.gov.hmcts.juror.api.moj.repository.jurorresponse.JurorCommonResponseRepositoryMod;
 import uk.gov.hmcts.juror.api.moj.service.report.SummonsRepliesReportService;
 
@@ -70,4 +72,15 @@ public interface JurorResponseService {
     List<SummonsRepliesReportService.CompletedResponseRecord> getResponsesCompletedReport(
                                                                                 LocalDate monthStartDate);
 
+    /**
+     * Apply the paper fallback using the supplied digital response.
+     * The caller must persist the juror within the current transaction.
+     */
+    void applyPaperCommunicationFallback(JurorPool jurorPool, DigitalResponse digitalResponse);
+
+    /**
+     * Load the digital response and apply the paper fallback.
+     * The caller must persist the juror within the current transaction.
+     */
+    void applyPaperCommunicationFallback(JurorPool jurorPool);
 }

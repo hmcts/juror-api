@@ -13,6 +13,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.RequestEntity;
 import org.springframework.http.ResponseEntity;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.context.junit4.SpringRunner;
 import uk.gov.hmcts.juror.api.AbstractIntegrationTest;
@@ -27,6 +28,8 @@ import uk.gov.hmcts.juror.api.moj.domain.JurorHistory;
 import uk.gov.hmcts.juror.api.moj.domain.JurorPool;
 import uk.gov.hmcts.juror.api.moj.domain.jurorresponse.DigitalResponse;
 import uk.gov.hmcts.juror.api.moj.domain.jurorresponse.PaperResponse;
+import uk.gov.hmcts.juror.api.moj.enumeration.CommunicationChannel;
+import uk.gov.hmcts.juror.api.moj.enumeration.EmailStatus;
 import uk.gov.hmcts.juror.api.moj.enumeration.ExcusalCodeEnum;
 import uk.gov.hmcts.juror.api.moj.enumeration.HistoryCodeMod;
 import uk.gov.hmcts.juror.api.moj.enumeration.ReplyMethod;
@@ -52,6 +55,7 @@ import static uk.gov.hmcts.juror.api.moj.domain.ExcusalDecision.REFUSE;
  */
 @RunWith(SpringRunner.class)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@TestPropertySource(properties = "feature-flags.flags.digital-by-default=true")
 @SuppressWarnings("PMD")
 public class ExcusalResponseControllerITest extends AbstractIntegrationTest {
 
@@ -590,6 +594,101 @@ public class ExcusalResponseControllerITest extends AbstractIntegrationTest {
                 .as("Expect history record to be created to show juror now responded")
                 .isTrue();
         });
+    }
+
+    @Test
+    @Sql({"/db/mod/truncate.sql", "/db/ExcusalResponse_initDigitalResponse.sql"})
+    public void grantThirdPartyDbdExcusalWithoutJurorEmailQueuesPaper() {
+        verifyThirdPartyDbdExcusal(ExcusalDecision.GRANT, "other", null, null);
+    }
+
+    @Test
+    @Sql({"/db/mod/truncate.sql", "/db/ExcusalResponse_initDigitalResponse.sql"})
+    public void refuseThirdPartyDbdExcusalWithoutJurorEmailQueuesPaper() {
+        verifyThirdPartyDbdExcusal(REFUSE, "other", null, null);
+    }
+
+    @Test
+    @Sql({"/db/mod/truncate.sql", "/db/ExcusalResponse_initDigitalResponse.sql"})
+    public void grantThirdPartyDbdExcusalWithProvidedJurorEmailRetainsDigital() {
+        verifyThirdPartyDbdExcusal(ExcusalDecision.GRANT, "other", null, "juror@example.com");
+    }
+
+    @Test
+    @Sql({"/db/mod/truncate.sql", "/db/ExcusalResponse_initDigitalResponse.sql"})
+    public void grantThirdPartyDbdExcusalWithExistingJurorEmailRetainsDigital() {
+        verifyThirdPartyDbdExcusal(ExcusalDecision.GRANT, "other", "existing@example.com", null);
+    }
+
+    @Test
+    @Sql({"/db/mod/truncate.sql", "/db/ExcusalResponse_initDigitalResponse.sql"})
+    public void grantDeceasedThirdPartyDbdExcusalUpdatesPreferenceWithoutQueuingComms() {
+        verifyThirdPartyDbdExcusal(ExcusalDecision.GRANT, "deceased", null, null);
+    }
+
+    private void verifyThirdPartyDbdExcusal(ExcusalDecision decision, String reason,
+                                           String existingEmail, String suppliedEmail) {
+        String jurorNumber = "111222333";
+        Boolean originalCourtDbd = jdbcTemplate.queryForObject(
+            "SELECT digital_by_default FROM juror_mod.court_location WHERE loc_code = ?", Boolean.class, "415");
+        try {
+            jdbcTemplate.update("INSERT INTO juror_mod.notify_template_mapping "
+                + "(template_id, template_name, notify_name, form_type, notification_type, version) "
+                + "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (template_name) DO NOTHING",
+                "00000000-0000-0000-0000-000000610006", "DBD_EXC_GRANTED_ENG",
+                "DBD excusal granted test", "5225", 1, 0);
+            jdbcTemplate.update("UPDATE juror_mod.court_location SET digital_by_default = true WHERE loc_code = ?",
+                "415");
+            jdbcTemplate.update("UPDATE juror_mod.juror SET digital_by_default = true, dbd_preference = ?, "
+                + "h_email = ? WHERE juror_number = ?", "Digital", existingEmail, jurorNumber);
+            jdbcTemplate.update("UPDATE juror_mod.juror_response SET thirdparty_reason = ?, thirdparty_fname = ?, "
+                + "thirdparty_lname = ?, relationship = ?, thirdparty_other_reason = ?, email_address = ?, "
+                + "email = ?, juror_email_details = ? WHERE juror_number = ? AND reply_type = ?",
+                reason, "Third", "Party", "Friend", "Helping with response", "third-party@example.com",
+                suppliedEmail == null ? "third-party@example.com" : suppliedEmail,
+                suppliedEmail != null, jurorNumber, "Digital");
+            ExcusalDecisionDto dto = createExcusalDecisionDto();
+            dto.setReplyMethod(ReplyMethod.DIGITAL);
+            dto.setExcusalDecision(decision);
+            dto.setExcusalReasonCode("deceased".equals(reason) ? "D" : "A");
+            httpHeaders.set(HttpHeaders.AUTHORIZATION, createJwt("BUREAU_USER", "400"));
+            RequestEntity<ExcusalDecisionDto> request = new RequestEntity<>(dto, httpHeaders, HttpMethod.PUT,
+                URI.create("/api/v1/moj/excusal-response/juror/" + jurorNumber));
+
+            ResponseEntity<String> response = template.exchange(request, String.class);
+
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+            executeInTransaction(() -> {
+                boolean paper = existingEmail == null && suppliedEmail == null;
+                JurorPool jurorPool = jurorPoolRepository
+                    .findByPoolCourtLocationLocCodeAndJurorJurorNumberAndIsActiveTrue("415", jurorNumber);
+                assertThat(jurorPool.getJuror().getDbdPreference()).isEqualTo(paper ? "Paper" : "Digital");
+                assertThat(jurorPool.getJuror().getEmail())
+                    .isEqualTo(suppliedEmail == null ? existingEmail : suppliedEmail);
+                assertThat(jurorHistoryRepository.findByJurorNumberOrderById(jurorNumber))
+                    .filteredOn(history -> "Communication preference changed".equals(history.getOtherInformation()))
+                    .hasSize(paper ? 1 : 0);
+                List<BulkPrintData> communications = new ArrayList<>();
+                bulkPrintDataRepository.findAll().forEach(communications::add);
+                if ("deceased".equals(reason)) {
+                    assertThat(communications).isEmpty();
+                    assertThat(jurorPool.getJuror().getExcusalCode()).isEqualTo("D");
+                } else {
+                    assertThat(communications).hasSize(1);
+                    BulkPrintData communication = communications.getFirst();
+                    assertThat(communication.getFormAttribute().getFormType()).isEqualTo(
+                        decision == ExcusalDecision.GRANT ? "5225" : "5226");
+                    assertThat(communication.getCommunicationChannel())
+                        .isEqualTo(paper ? CommunicationChannel.LETTER : CommunicationChannel.EMAIL);
+                    assertThat(communication.isDigitalComms()).isEqualTo(!paper);
+                    assertThat(communication.isExtractedFlag()).isEqualTo(!paper);
+                    assertThat(communication.getEmailStatus()).isEqualTo(paper ? null : EmailStatus.PENDING);
+                }
+            });
+        } finally {
+            jdbcTemplate.update("UPDATE juror_mod.court_location SET digital_by_default = ? WHERE loc_code = ?",
+                originalCourtDbd, "415");
+        }
     }
 
     private void validateExcusalDeniedLetter() {
