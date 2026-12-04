@@ -5,7 +5,7 @@ buildscript {
         springDocVersion = '3.1.0'
         queryDslVersion = '5.1.0'
         flywayVersion = '11.20.3'
-        postgresVersion = '42.7.14'  // upgraded from 42.7.12 - CVE-2026-54291 fix
+        postgresVersion = '42.7.15'  // upgraded from 42.7.12 - CVE-2026-54291 fix
         envers = '3.5.13'
         jwtVersion = '0.13.0'
         mockitoVersion = '5.24.0'
@@ -134,13 +134,13 @@ dependencies {
   runtimeOnly "io.jsonwebtoken:jjwt-jackson:${jwtVersion}"
   implementation "org.apache.httpcomponents.client5:httpclient5:${httpclient5Version}"
 
-    implementation('com.google.guava:guava:33.6.0-jre')
+    implementation('com.google.guava:guava:33.7.2-jre')
 
   // QueryDSL
   implementation("com.querydsl:querydsl-core:${queryDslVersion}")
   implementation("com.querydsl:querydsl-jpa:${queryDslVersion}:jakarta")
 
-  testImplementation platform("org.junit:junit-bom:5.14.4")
+  testImplementation platform("org.junit:junit-bom:5.14.5")
   testImplementation 'junit:junit:4.13.2'
   testRuntimeOnly("org.junit.vintage:junit-vintage-engine")
   testRuntimeOnly 'org.junit.jupiter:junit-jupiter-engine'
@@ -154,7 +154,7 @@ dependencies {
   implementation('org.projectlombok:lombok:1.18.48')
   annotationProcessor('org.projectlombok:lombok')
 
-  implementation('org.apache.commons:commons-lang3:3.21.0')
+  implementation('org.apache.commons:commons-lang3:3.22.0')
   implementation('org.apache.commons:commons-text:1.15.0')
 
   implementation("uk.gov.service.notify:notifications-java-client:${notifyVersion}")
