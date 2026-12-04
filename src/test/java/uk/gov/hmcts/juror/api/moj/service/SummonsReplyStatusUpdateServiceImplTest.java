@@ -4,6 +4,7 @@ import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
@@ -2203,6 +2204,53 @@ public class SummonsReplyStatusUpdateServiceImplTest {
         courtLocation.setCourtAttendTime(LocalTime.parse(attendanceTime));
 
         return courtLocation;
+    }
+
+    @Test
+    public void mergeDigitalResponseResolvesJurorEmailBeforeFallbackAndSave() {
+        verifyEmailBeforePaperFallback(null, "juror@example.com", true, "juror@example.com");
+    }
+
+    @Test
+    public void mergeDigitalResponsePreservesExistingEmailWhenSuppliedEmailIsBlank() {
+        verifyEmailBeforePaperFallback("existing@example.com", "   ", true, "existing@example.com");
+    }
+
+    @Test
+    public void mergeDigitalResponseDoesNotCopyThirdPartyEmailToJuror() {
+        verifyEmailBeforePaperFallback(null, "third-party@example.com", false, null);
+    }
+
+    private void verifyEmailBeforePaperFallback(String existingEmail, String responseEmail,
+                                                boolean useJurorEmail, String expectedEmail) {
+        String jurorNumber = "123456789";
+        DigitalResponse response = createDigitalResponse(jurorNumber);
+        response.setProcessingComplete(false);
+        response.setThirdPartyReason("other");
+        response.setJurorEmailDetails(useJurorEmail);
+        response.setEmail(responseEmail);
+        JurorPool jurorPool = createJuror(jurorNumber);
+        jurorPool.getJuror().setEmail(existingEmail);
+        jurorPool.getPool().setCourtLocation(createCourtLocation("415", "CHESTER", "09:15"));
+        doReturn(jurorPool).when(jurorPoolService).getJurorPoolFromUser(jurorNumber);
+        doReturn(Collections.emptyList()).when(jurorReasonableAdjustmentRepository)
+            .findByJurorNumber(jurorNumber);
+        doReturn(initChangedPropertiesMap(false)).when(jurorAuditChangeService)
+            .initChangedPropertyMap(jurorPool.getJuror(), response);
+        Mockito.doAnswer(invocation -> {
+            assertThat(jurorPool.getJuror().getEmail()).isEqualTo(expectedEmail);
+            assertThat(response.getProcessingComplete()).isFalse();
+            return null;
+        }).when(jurorResponseService).applyPaperCommunicationFallback(jurorPool, response);
+
+        summonsReplyStatusUpdateService.mergeDigitalResponse(response, "test_user");
+
+        InOrder order = Mockito.inOrder(jurorResponseService, jurorRepository,
+            jurorDigitalResponseRepository);
+        order.verify(jurorResponseService).applyPaperCommunicationFallback(jurorPool, response);
+        order.verify(jurorRepository).save(jurorPool.getJuror());
+        order.verify(jurorDigitalResponseRepository).save(response);
+        assertThat(response.getProcessingComplete()).isTrue();
     }
 
     private JurorPool createJuror(String jurorNumber) {

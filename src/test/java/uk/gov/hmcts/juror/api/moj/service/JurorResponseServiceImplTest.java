@@ -5,6 +5,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import uk.gov.hmcts.juror.api.TestUtils;
+import uk.gov.hmcts.juror.api.config.FeatureFlagConfigurationProperties;
 import uk.gov.hmcts.juror.api.config.bureau.BureauJwtPayload;
 import uk.gov.hmcts.juror.api.juror.domain.CourtLocation;
 import uk.gov.hmcts.juror.api.moj.controller.request.JurorPaperResponseDto;
@@ -54,10 +55,12 @@ class JurorResponseServiceImplTest {
         jurorPaperResponseRepository = Mockito.mock(JurorPaperResponseRepositoryMod.class);
         jurorDigitalResponseRepository = Mockito.mock(JurorDigitalResponseRepositoryMod.class);
         straightThroughProcessorService = Mockito.mock(StraightThroughProcessorService.class);
-        JurorCommonResponseRepositoryMod jurorCommonResponseRepository =
+        final JurorCommonResponseRepositoryMod jurorCommonResponseRepository =
             Mockito.mock(JurorCommonResponseRepositoryMod.class);
         mergeService = Mockito.mock(SummonsReplyMergeService.class);
         jurorResponseAuditRepository = Mockito.mock(JurorResponseAuditRepositoryMod.class);
+        final FeatureFlagConfigurationProperties featureFlags = new FeatureFlagConfigurationProperties();
+        final JurorHistoryService jurorHistoryService = Mockito.mock(JurorHistoryService.class);
         this.jurorResponseService = spy(new JurorResponseServiceImpl(jurorPoolRepository,
             jurorPaperResponseRepository,
             jurorDigitalResponseRepository,
@@ -65,7 +68,9 @@ class JurorResponseServiceImplTest {
             jurorCommonResponseRepository,
             jurorResponseAuditRepository,
             userRepository,
-            mergeService
+            mergeService,
+            featureFlags,
+            jurorHistoryService
         ));
 
         Mockito.doReturn(new PaperResponse()).when(jurorPaperResponseRepository)
