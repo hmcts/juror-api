@@ -96,13 +96,7 @@ public class JurorCommsNotifyPayLoadServiceImpl implements JurorCommsNotifyPayLo
 
         context.setDetailData(detailData);
 
-        if (juror.getCourt() != null && TAUNTON_LOC_CODE.equals(juror.getCourt().getLocCode())) {
-            context.setTemporaryCourtName(TemporaryCourtName.TAUNTON.getTemporaryCourtName());
-            context.setTemporaryCourtAddress(TemporaryCourtAddress.TAUNTON.getTemporaryCourtAddress());
-            context.setTemporaryCourtPhone(TemporaryCourtPhone.TAUNTON.getTemporaryCourtPhone());
-        } else {
-            log.warn("Court location code is null or unrecognized for juror: {}", juror.getJurorNumber());
-        }
+        setTemporaryCourtLocation(juror, context);
 
         context.setAbstractResponse(commonResponseRepositoryMod.findByJurorNumber(juror.getJurorNumber()));
         context.setActualCourtLocation(context.getCourtLocation());
@@ -110,7 +104,6 @@ public class JurorCommsNotifyPayLoadServiceImpl implements JurorCommsNotifyPayLo
         context.setWelshCourtLocation(welshCourtLocation);
         Boolean isWelshCourt = isWelshCourtAndComms(juror.getJuror().getWelsh(), welshCourtLocation);
         resolveAttachmentUrls(context, isWelshCourt);
-
 
         final Map<String, String> map = new ConcurrentHashMap<>();
         Object fieldValue = null;
@@ -195,16 +188,7 @@ public class JurorCommsNotifyPayLoadServiceImpl implements JurorCommsNotifyPayLo
         NotifyTemplateMapperMod.Context context = NotifyTemplateMapperMod.Context.from(jurorPool,"Temporary Court Name",
             "Temporary Court Address","Temporary Court Phone");
 
-
-        if (jurorPool.getCourt() != null && TAUNTON_LOC_CODE.equals(jurorPool.getCourt().getLocCode())) {
-            context.setTemporaryCourtName(TemporaryCourtName.TAUNTON.getTemporaryCourtName());
-            context.setTemporaryCourtAddress(TemporaryCourtAddress.TAUNTON.getTemporaryCourtAddress());
-            context.setTemporaryCourtPhone(TemporaryCourtPhone.TAUNTON.getTemporaryCourtPhone());
-
-        } else {
-            log.warn("Court location code is null or unrecognized for juror: {}", jurorPool.getJurorNumber());
-        }
-
+        setTemporaryCourtLocation(jurorPool, context);
 
         context.setAbstractResponse(commonResponseRepositoryMod.findByJurorNumber(jurorPool.getJurorNumber()));
         context.setActualCourtLocation(context.getCourtLocation());
@@ -269,6 +253,15 @@ public class JurorCommsNotifyPayLoadServiceImpl implements JurorCommsNotifyPayLo
         }
 
         return map;
+    }
+
+    private static void setTemporaryCourtLocation(JurorPool juror, NotifyTemplateMapperMod.Context context) {
+        if (juror.getCourt() != null && TAUNTON_LOC_CODE.equals(juror.getCourt().getLocCode())) {
+            log.debug("Letter Comms for Taunton court, setting temporary court details");
+            context.setTemporaryCourtName(TemporaryCourtName.TAUNTON.getTemporaryCourtName());
+            context.setTemporaryCourtAddress(TemporaryCourtAddress.TAUNTON.getTemporaryCourtAddress());
+            context.setTemporaryCourtPhone(TemporaryCourtPhone.TAUNTON.getTemporaryCourtPhone());
+        }
     }
 
     @Override
