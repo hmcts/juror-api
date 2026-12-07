@@ -24,6 +24,10 @@ public interface LaUserService {
 
     LaUserDetailsDto getLaUserDetails(String laCode);
 
+    boolean createLaUser(String email, String laCode);
+
+    void deleteLaUser(String email, String laCode);
+
     List<LaUser> findUsersByLaCode(String laCode);
 
     void saveLaUser(LaUser laUser);

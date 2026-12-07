@@ -3,18 +3,26 @@ package uk.gov.hmcts.juror.api.moj.controller.jurorer;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Pattern;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import uk.gov.hmcts.juror.api.config.security.IsBureauUser;
+import uk.gov.hmcts.juror.api.jurorer.controller.dto.LaUserEmailDto;
+import uk.gov.hmcts.juror.api.jurorer.service.LaUserService;
 import uk.gov.hmcts.juror.api.moj.service.jurorer.ErAdministrationService;
+import uk.gov.hmcts.juror.api.validation.ValidationConstants;
 
 @Slf4j
 @RestController
@@ -25,6 +33,32 @@ import uk.gov.hmcts.juror.api.moj.service.jurorer.ErAdministrationService;
 public class ErAdministrationController {
 
     private final ErAdministrationService erAdministrationService;
+    private final LaUserService laUserService;
+
+    @IsBureauUser
+    @PostMapping(path = "/local-authorities/{laCode}/users", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @Operation(summary = "Create an ER Portal user or add an existing user to a Local Authority")
+    public ResponseEntity<Void> createLaUser(
+        @PathVariable("laCode") @Pattern(regexp = ValidationConstants.LA_CODE) String laCode,
+        @RequestBody @Valid LaUserEmailDto request
+    ) {
+        if (laUserService.createLaUser(request.getEmail(), laCode)) {
+            return ResponseEntity.status(HttpStatus.CREATED).build();
+        }
+
+        return ResponseEntity.status(HttpStatus.CONFLICT).build();
+    }
+
+    @IsBureauUser
+    @DeleteMapping(path = "/local-authorities/{laCode}/users", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @Operation(summary = "Delete an ER Portal user membership from a Local Authority")
+    public ResponseEntity<Void> deleteLaUser(
+        @PathVariable("laCode") @Pattern(regexp = ValidationConstants.LA_CODE) String laCode,
+        @RequestBody @Valid LaUserEmailDto request
+    ) {
+        laUserService.deleteLaUser(request.getEmail(), laCode);
+        return ResponseEntity.noContent().build();
+    }
 
     @PutMapping(path = "/deactivate-la")
     @Operation(summary = "Deactivate a Local Authority in the ER Portal")

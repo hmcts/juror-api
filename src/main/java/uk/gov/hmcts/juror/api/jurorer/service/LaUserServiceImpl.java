@@ -67,6 +67,11 @@ public class LaUserServiceImpl implements LaUserService {
     @Override
     @Transactional(readOnly = true)
     public String getObjectIdByEmail(String email) {
+        return findObjectIdByEmail(email)
+            .orElseThrow(() -> new MojException.NotFound("User object ID not found", null));
+    }
+
+    private Optional<String> findObjectIdByEmail(String email) {
         List<String> objectIds = userRepository.findByUsernameIgnoreCase(email).stream()
             .map(LaUser::getObjectId)
             .filter(id -> id != null && !id.isBlank())
@@ -74,13 +79,10 @@ public class LaUserServiceImpl implements LaUserService {
             .distinct()
             .toList();
 
-        if (objectIds.isEmpty()) {
-            throw new MojException.NotFound("User object ID not found", null);
-        }
         if (objectIds.size() > 1) {
             throw new MojException.InternalServerError("User has inconsistent object IDs", null);
         }
-        return objectIds.getFirst();
+        return objectIds.stream().findFirst();
     }
 
     @Override
@@ -179,6 +181,33 @@ public class LaUserServiceImpl implements LaUserService {
         ).toList();
 
         return new LaUserDetailsDto(userDetailsList);
+    }
+
+    @Override
+    @Transactional
+    public boolean createLaUser(String email, String laCode) {
+        requireActiveLocalAuthority(laCode);
+        String username = email.toLowerCase(Locale.ROOT);
+        String objectId = findObjectIdByEmail(username).orElse(null);
+        return userRepository.insertUserWithCreationAudit(
+            username, laCode, SecurityUtil.getActiveLogin(), objectId) == 1;
+    }
+
+    @Override
+    @Transactional
+    public void deleteLaUser(String email, String laCode) {
+        requireActiveLocalAuthority(laCode);
+        if (userRepository.deleteUserWithAudit(email, laCode, SecurityUtil.getActiveLogin()) == 0) {
+            throw new MojException.NotFound("User not found", null);
+        }
+    }
+
+    private void requireActiveLocalAuthority(String laCode) {
+        LocalAuthority localAuthority = localAuthorityRepository.findByLaCode(laCode)
+            .orElseThrow(() -> new MojException.NotFound("Local Authority not found", null));
+        if (!Boolean.TRUE.equals(localAuthority.getActive())) {
+            throw new MojException.Forbidden("Local Authority not active", null);
+        }
     }
 
     @Override

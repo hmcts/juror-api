@@ -1,6 +1,7 @@
 package uk.gov.hmcts.juror.api.moj.controller;
 
 import lombok.RequiredArgsConstructor;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -12,11 +13,14 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.RequestEntity;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 import uk.gov.hmcts.juror.api.AbstractIntegrationTest;
+import uk.gov.hmcts.juror.api.jurorer.controller.dto.LaEmailDto;
+import uk.gov.hmcts.juror.api.jurorer.controller.dto.LaJwtDto;
 import uk.gov.hmcts.juror.api.jurorer.domain.Deadline;
 import uk.gov.hmcts.juror.api.jurorer.domain.EmailRequestStatus;
 import uk.gov.hmcts.juror.api.jurorer.domain.LaUser;
@@ -36,6 +40,7 @@ import java.net.URI;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -49,6 +54,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @RequiredArgsConstructor(onConstructor_ = @Autowired)
 class ErAdministrationControllerITest extends AbstractIntegrationTest {
+
+    private static final String LOCAL_AUTHORITY_URL = "/api/v1/moj/er-administration/local-authorities/";
 
     static final String EXPECT_THE_STATUS_TO_BE_FORBIDDEN = "Expect the status to be forbidden.";
     @Autowired
@@ -382,6 +389,199 @@ class ErAdministrationControllerITest extends AbstractIntegrationTest {
 
         }
 
+    }
+
+    @Nested
+    @DisplayName("POST /api/v1/moj/er-administration/local-authorities/{laCode}/users")
+    @Sql({"/db/mod/truncate.sql", "/db/jurorer/teardownUsers.sql", "/db/jurorer/createUsers.sql"})
+    class AddLaUserTest {
+        private static final String EMAIL = "test_user1@localauthority1.council.uk";
+        private static final String PENDING_EMAIL = "test_user2@localauthority1.council.uk";
+        private static final String OBJECT_ID = "11111111-1111-1111-1111-111111111111";
+
+        @AfterEach
+        void removeMembershipAuditAndUpload() {
+            jdbcTemplate.update("DELETE FROM juror_er.file_uploads WHERE la_username = ? AND la_code = '002'",
+                EMAIL);
+            jdbcTemplate.update("DELETE FROM juror_er.user_audit WHERE username IN (?, ?) AND la_code = '002'",
+                EMAIL, PENDING_EMAIL);
+            jdbcTemplate.update("DELETE FROM juror_er.\"user\" WHERE username IN (?, ?) AND la_code = '002'",
+                EMAIL, PENDING_EMAIL);
+        }
+
+        @Test
+        void addsExistingEntraIdentityAndAllowsFileUploadsInTargetAuthority() {
+            assertThat(addUser("002", "TEST_USER1@localauthority1.council.uk")).isEqualTo(HttpStatus.CREATED);
+            assertThat(addUser("002", EMAIL)).isEqualTo(HttpStatus.CONFLICT);
+            assertThat(jdbcTemplate.queryForList("""
+                SELECT la_code, object_id FROM juror_er."user" WHERE username = ?
+                """, EMAIL)).containsExactlyInAnyOrder(
+                Map.of("la_code", "001", "object_id", OBJECT_ID),
+                Map.of("la_code", "002", "object_id", OBJECT_ID)
+            );
+            assertThat(jdbcTemplate.queryForList("""
+                SELECT la_code, action, changed_by FROM juror_er.user_audit WHERE username = ?
+                """, EMAIL)).containsExactly(
+                Map.of("la_code", "002", "action", "CREATED", "changed_by", "BUREAU_USER"));
+
+            HttpHeaders loginHeaders = new HttpHeaders();
+            loginHeaders.set(HttpHeaders.AUTHORIZATION, createHmacJwt());
+            ResponseEntity<LaJwtDto> loginResponse = restTemplate.exchange(
+                new RequestEntity<>(new LaEmailDto(OBJECT_ID), loginHeaders, HttpMethod.POST,
+                    URI.create("/api/v1/auth/juror-er/jwt/002")), LaJwtDto.class);
+            assertThat(loginResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(loginResponse.getBody()).isNotNull();
+
+            HttpHeaders uploadHeaders = new HttpHeaders();
+            uploadHeaders.set(HttpHeaders.AUTHORIZATION, loginResponse.getBody().getJwt());
+            ResponseEntity<Void> uploadResponse = restTemplate.exchange(
+                new RequestEntity<>(Map.of("filename", "test_upload.csv", "file_format", "CSV"),
+                    uploadHeaders, HttpMethod.POST, URI.create("/api/v1/juror-er/upload/file")), Void.class);
+            assertThat(uploadResponse.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+            assertThat(jdbcTemplate.queryForList("""
+                SELECT la_code FROM juror_er.file_uploads WHERE la_username = ? AND filename = 'test_upload.csv'
+                """, String.class, EMAIL)).containsExactly("002");
+        }
+
+        @Test
+        void associatesExistingUserWithoutAnEntraIdentity() {
+            assertThat(addUser("002", PENDING_EMAIL)).isEqualTo(HttpStatus.CREATED);
+            assertThat(addUser("002", PENDING_EMAIL)).isEqualTo(HttpStatus.CONFLICT);
+            assertThat(jdbcTemplate.queryForList("""
+                SELECT la_code FROM juror_er."user" WHERE username = ? AND object_id IS NULL
+                """, String.class, PENDING_EMAIL)).containsExactlyInAnyOrder("001", "002");
+        }
+
+        private HttpStatusCode addUser(String laCode, String email) {
+            return sendUserRequest(HttpMethod.POST, laCode, email);
+        }
+    }
+
+    @Nested
+    @DisplayName("Create a new LA user as a bureau user")
+    @Sql({"/db/mod/truncate.sql", "/db/jurorer/teardownUsers.sql", "/db/jurorer/createUsers.sql"})
+    class CreateLaUser {
+        private static final String NEW_USER = "test_new_user@example.invalid";
+
+        @AfterEach
+        void removeCreatedUserAndAudit() {
+            jdbcTemplate.update("DELETE FROM juror_er.user_audit WHERE username = ?", NEW_USER);
+            jdbcTemplate.update("DELETE FROM juror_er.\"user\" WHERE username = ?", NEW_USER);
+        }
+
+        @Test
+        void createsUserAndAuditsOnceWhenRetriedWithDifferentCase() {
+            assertThat(createUser("TEST_NEW_USER@example.invalid")).isEqualTo(HttpStatus.CREATED);
+            assertThat(createUser(NEW_USER)).isEqualTo(HttpStatus.CONFLICT);
+
+            assertThat(jdbcTemplate.queryForList("""
+                SELECT la_code, active FROM juror_er."user" WHERE username = ?
+                """, NEW_USER)).containsExactly(Map.of("la_code", "001", "active", true));
+
+            assertThat(jdbcTemplate.queryForList("""
+                SELECT la_code, changed_by, action, changed_at IS NOT NULL AS timestamp_recorded
+                FROM juror_er.user_audit WHERE username = ?
+                """, NEW_USER)).containsExactly(Map.of(
+                    "la_code", "001",
+                    "changed_by", "BUREAU_USER",
+                    "action", "CREATED",
+                    "timestamp_recorded", true
+                ));
+        }
+
+        @Test
+        void rejectsExistingMembership() {
+            assertThat(createUser("TEST_USER1@localauthority1.council.uk"))
+                .isEqualTo(HttpStatus.CONFLICT);
+        }
+
+        @Test
+        void rejectsInvalidEmail() {
+            assertThat(createUser("invalid-email")).isEqualTo(HttpStatus.BAD_REQUEST);
+        }
+
+        @Test
+        void rejectsCourtUser() {
+            initHeadersCourt();
+            assertThat(createUser(NEW_USER)).isEqualTo(HttpStatus.FORBIDDEN);
+        }
+
+        @Test
+        void rejectsInactiveAuthority() {
+            assertThat(sendUserRequest(HttpMethod.POST, "004", NEW_USER))
+                .isEqualTo(HttpStatus.FORBIDDEN);
+        }
+
+        @Test
+        void rejectsInvalidAuthorityCode() {
+            assertThat(sendUserRequest(HttpMethod.POST, "bad", NEW_USER))
+                .isEqualTo(HttpStatus.BAD_REQUEST);
+        }
+
+        private HttpStatusCode createUser(String email) {
+            return sendUserRequest(HttpMethod.POST, "001", email);
+        }
+    }
+
+    @Nested
+    @DisplayName("Delete an LA user membership as a bureau user")
+    @Sql({"/db/mod/truncate.sql", "/db/jurorer/teardownUsers.sql", "/db/jurorer/createUsers.sql"})
+    class DeleteLaUser {
+        private static final String TARGET_USER = "test_user3@localauthority2.council.uk";
+
+        @AfterEach
+        void removeDeletionAuditAndUpload() {
+            jdbcTemplate.update("DELETE FROM juror_er.user_audit WHERE username = ? AND la_code = '001'", TARGET_USER);
+            jdbcTemplate.update("DELETE FROM juror_er.file_uploads WHERE la_username = ? AND la_code = '001'",
+                TARGET_USER);
+        }
+
+        @Test
+        void deletesOnlySelectedMembershipAndRetainsUploadAndAuditHistory() {
+            assertThat(sendUserRequest(HttpMethod.POST, "001", TARGET_USER)).isEqualTo(HttpStatus.CREATED);
+            jdbcTemplate.update("""
+                INSERT INTO juror_er.file_uploads (la_code, la_username, filename, file_format, upload_date)
+                VALUES ('001', ?, 'test_upload.csv', 'CSV', CURRENT_TIMESTAMP)
+                """, TARGET_USER);
+
+            assertThat(deleteUser("TEST_USER3@localauthority2.council.uk"))
+                .isEqualTo(HttpStatus.NO_CONTENT);
+            assertThat(deleteUser(TARGET_USER)).isEqualTo(HttpStatus.NOT_FOUND);
+
+            assertThat(jdbcTemplate.queryForList("""
+                SELECT la_code FROM juror_er."user" WHERE username = ?
+                """, String.class, TARGET_USER)).containsExactlyInAnyOrder("002", "003");
+            assertThat(jdbcTemplate.queryForList("""
+                SELECT la_username FROM juror_er.file_uploads WHERE la_code = '001' AND la_username = ?
+                """, String.class, TARGET_USER)).containsExactly(TARGET_USER);
+            assertThat(jdbcTemplate.queryForList("""
+                SELECT action, changed_by FROM juror_er.user_audit
+                WHERE username = ? AND la_code = '001' ORDER BY audit_id
+                """, TARGET_USER)).containsExactly(
+                Map.of("action", "CREATED", "changed_by", "BUREAU_USER"),
+                Map.of("action", "DELETED", "changed_by", "BUREAU_USER")
+            );
+        }
+
+        @Test
+        void rejectsInvalidEmail() {
+            assertThat(deleteUser("invalid-email")).isEqualTo(HttpStatus.BAD_REQUEST);
+        }
+
+        @Test
+        void rejectsCourtUser() {
+            initHeadersCourt();
+            assertThat(deleteUser(TARGET_USER)).isEqualTo(HttpStatus.FORBIDDEN);
+        }
+
+        private HttpStatusCode deleteUser(String email) {
+            return sendUserRequest(HttpMethod.DELETE, "001", email);
+        }
+    }
+
+    private HttpStatusCode sendUserRequest(HttpMethod method, String laCode, String email) {
+        return restTemplate.exchange(new RequestEntity<>(Map.of("email", email), httpHeaders, method,
+            URI.create(LOCAL_AUTHORITY_URL + laCode + "/users")), Void.class).getStatusCode();
     }
 
     private void initHeadersCourt() {
