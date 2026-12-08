@@ -27,6 +27,8 @@ public interface LaUserService {
 
     Optional<LaUserCreationDto> createLaUser(String email, String laCode);
 
+    boolean resendInvitation(String email, String laCode);
+
     void deleteLaUser(String email, String laCode);
 
     List<LaUser> findUsersByLaCode(String laCode);

@@ -166,6 +166,14 @@ ID. The template takes `inviteURL` and `GREETINGS` placeholders. The migration
 seeds a dummy ID, which leaves automatic sending unavailable until the setting
 is updated.
 
+The bureau can resend a pending invitation with
+`POST /api/v1/moj/er-administration/local-authorities/{laCode}/users/resend-invitation`
+and a JSON body containing `email`. The endpoint returns `204 No Content` when
+Notify accepts the resend, `409 Conflict` when there is no stored pending
+invitation for that user, or `503 Service Unavailable` when Notify cannot send.
+The original redemption link is retained until sign-in or final membership
+deletion. Invitations created before this change have no stored link.
+
 New invitations start as `PENDING_ACCEPTANCE`. The first successful ER Portal
 sign-in marks all memberships for that Entra identity as `ACCEPTED`.
 Older memberships with no recorded sign-in or invitation status are `UNKNOWN`.

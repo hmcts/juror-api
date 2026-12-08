@@ -21,6 +21,7 @@ import uk.gov.hmcts.juror.api.moj.exception.MojException;
 import uk.gov.hmcts.juror.api.moj.service.JwtService;
 import uk.gov.hmcts.juror.api.moj.utils.SecurityUtil;
 
+import java.net.URI;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -43,6 +44,7 @@ public class LaUserServiceImpl implements LaUserService {
     private final LocalAuthorityRepository localAuthorityRepository;
     private final JwtService jwtService;
     private final EntraInvitationClient entraInvitationClient;
+    private final LaNotificationService laNotificationService;
 
     @Value("${jwt.secret.er-portal}")
     private String erPortalSecret;
@@ -122,7 +124,7 @@ public class LaUserServiceImpl implements LaUserService {
         claims.put("role", List.of(LaRoles.LA_USER.toString()));
         claims.put("localAuthorities", userLaCodes);
 
-        String jwt = jwtService.generateJwtToken(user.getUsername(),
+        final String jwt = jwtService.generateJwtToken(user.getUsername(),
                                                  "juror-api",
                                                  null,
                                                  timeUnitToMilliseconds(erPortalExpiry),
@@ -130,9 +132,11 @@ public class LaUserServiceImpl implements LaUserService {
                                                  claims);
 
         userRepository.lockUserByEmail(user.getUsername().toLowerCase(Locale.ROOT));
+        userRepository.lockUserByObjectId(user.getObjectId());
         if (userRepository.recordSuccessfulLogin(user.getObjectId(), laCode, LocalDateTime.now()) == 0) {
             throw new MojException.Forbidden("User no longer has access", null);
         }
+        userRepository.deleteInvitation(user.getObjectId());
         return new LaJwtDto(jwt);
     }
 
@@ -210,6 +214,9 @@ public class LaUserServiceImpl implements LaUserService {
             return Optional.empty();
         }
         userRepository.assignMissingIdentities(username, user.getObjectId(), status);
+        if (user.getInviteRedeemUrl() != null) {
+            userRepository.saveInvitation(user.getObjectId(), username, user.getInviteRedeemUrl().toString());
+        }
         return Optional.of(user);
     }
 
@@ -233,6 +240,35 @@ public class LaUserServiceImpl implements LaUserService {
 
     @Override
     @Transactional
+    public boolean resendInvitation(String email, String laCode) {
+        LocalAuthority localAuthority = requireActiveLocalAuthority(laCode);
+        String username = email.toLowerCase(Locale.ROOT);
+        userRepository.lockUserByEmail(username);
+        LaUser membership = userRepository.findByUsernameIgnoreCaseAndLocalAuthority(username, localAuthority)
+            .orElseThrow(() -> new MojException.NotFound("User not found", null));
+        if (!membership.isActive()) {
+            throw new MojException.Forbidden("User is not active", null);
+        }
+
+        String objectId = membership.getObjectId();
+        if (membership.getStatus() != LaUserStatus.PENDING_ACCEPTANCE || objectId == null || objectId.isBlank()) {
+            return false;
+        }
+
+        userRepository.lockUserByObjectId(objectId);
+        Optional<String> redeemUrl = userRepository.findInvitationLink(objectId, username);
+        if (redeemUrl.isEmpty()) {
+            return false;
+        }
+
+        if (!laNotificationService.sendInvitation(username, URI.create(redeemUrl.get()), objectId)) {
+            throw new MojException.RemoteGatewayException("Unable to resend invitation via GOV.UK Notify", null);
+        }
+        return true;
+    }
+
+    @Override
+    @Transactional
     public void deleteLaUser(String email, String laCode) {
         LocalAuthority localAuthority = requireActiveLocalAuthority(laCode);
         String username = email.toLowerCase(Locale.ROOT);
@@ -251,6 +287,7 @@ public class LaUserServiceImpl implements LaUserService {
 
         if (hasEntraIdentity && !userRepository.existsByObjectIdIgnoreCase(objectId)) {
             entraInvitationClient.deleteUser(objectId);
+            userRepository.deleteInvitation(objectId);
         }
     }
 

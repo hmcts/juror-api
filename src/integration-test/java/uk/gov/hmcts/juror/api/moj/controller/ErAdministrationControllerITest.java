@@ -56,8 +56,10 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -427,6 +429,7 @@ class ErAdministrationControllerITest extends AbstractIntegrationTest {
 
         @AfterEach
         void removeMembershipAuditAndUpload() {
+            jdbcTemplate.update("DELETE FROM juror_er.user_invitation WHERE email = ?", PENDING_EMAIL);
             jdbcTemplate.update("DELETE FROM juror_er.file_uploads WHERE la_username = ? AND la_code = '002'",
                 EMAIL);
             jdbcTemplate.update("DELETE FROM juror_er.user_audit WHERE username IN (?, ?) AND la_code = '002'",
@@ -497,6 +500,7 @@ class ErAdministrationControllerITest extends AbstractIntegrationTest {
 
         @AfterEach
         void removeCreatedUserAndAudit() {
+            jdbcTemplate.update("DELETE FROM juror_er.user_invitation WHERE email = ?", NEW_USER);
             jdbcTemplate.update("DELETE FROM juror_er.user_audit WHERE username = ?", NEW_USER);
             jdbcTemplate.update("DELETE FROM juror_er.\"user\" WHERE username = ?", NEW_USER);
         }
@@ -637,6 +641,33 @@ class ErAdministrationControllerITest extends AbstractIntegrationTest {
                 verify(notifyClient).sendEmail(eq(TEMPLATE_ID), eq(NEW_USER), argThat(PERSONALISATION), eq(REFERENCE));
             }
 
+            @Test
+            void resendsTheSavedLinkWithoutCreatingAnotherEntraInvitation() throws NotificationClientException {
+                when(notifyClient.sendEmail(eq(TEMPLATE_ID), eq(NEW_USER), argThat(PERSONALISATION), eq(REFERENCE)))
+                    .thenReturn(mock(SendEmailResponse.class));
+
+                assertThat(createUser(NEW_USER)).isEqualTo(HttpStatus.CREATED);
+                assertThat(resendInvitation(NEW_USER)).isEqualTo(HttpStatus.NO_CONTENT);
+
+                verify(entraInvitationClient).invite(NEW_USER);
+                verify(notifyClient, times(2))
+                    .sendEmail(eq(TEMPLATE_ID), eq(NEW_USER), argThat(PERSONALISATION), eq(REFERENCE));
+            }
+
+            @Test
+            void reportsNotifyFailureAndAllowsAnotherResend() throws NotificationClientException {
+                assertThat(createUser(NEW_USER)).isEqualTo(HttpStatus.CREATED);
+                doThrow(new NotificationClientException("Notify rejected the email")).when(notifyClient)
+                    .sendEmail(eq(TEMPLATE_ID), eq(NEW_USER), argThat(PERSONALISATION), eq(REFERENCE));
+
+                assertThat(resendInvitation(NEW_USER)).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+
+                doReturn(mock(SendEmailResponse.class)).when(notifyClient)
+                    .sendEmail(eq(TEMPLATE_ID), eq(NEW_USER), argThat(PERSONALISATION), eq(REFERENCE));
+                assertThat(resendInvitation(NEW_USER)).isEqualTo(HttpStatus.NO_CONTENT);
+                verify(entraInvitationClient).invite(NEW_USER);
+            }
+
             private ResponseEntity<JsonNode> createUserWithResponse() {
                 return restTemplate.exchange(
                     new RequestEntity<>(Map.of("email", NEW_USER), httpHeaders, HttpMethod.POST,
@@ -659,6 +690,9 @@ class ErAdministrationControllerITest extends AbstractIntegrationTest {
                     Map.of("la_code", "002", "status", "PENDING_ACCEPTANCE", "signed_in", false));
 
                 assertThat(loginToAuthority("002")).isEqualTo(HttpStatus.OK);
+                assertThat(resendInvitation(NEW_USER)).isEqualTo(HttpStatus.CONFLICT);
+                assertThat(jdbcTemplate.queryForList(
+                    "SELECT 1 FROM juror_er.user_invitation WHERE object_id = ?", INVITED_OBJECT_ID)).isEmpty();
                 assertThat(sendUserRequest(HttpMethod.POST, "003", NEW_USER)).isEqualTo(HttpStatus.CREATED);
                 assertThat(membershipStatuses()).containsExactly(
                     Map.of("la_code", "001", "status", "ACCEPTED", "signed_in", false),
@@ -722,6 +756,13 @@ class ErAdministrationControllerITest extends AbstractIntegrationTest {
         void rejectsInvalidAuthorityCode() {
             assertThat(sendUserRequest(HttpMethod.POST, "bad", NEW_USER))
                 .isEqualTo(HttpStatus.BAD_REQUEST);
+        }
+
+        private HttpStatusCode resendInvitation(String email) {
+            return restTemplate.exchange(
+                new RequestEntity<>(Map.of("email", email), httpHeaders, HttpMethod.POST,
+                    URI.create(LOCAL_AUTHORITY_URL + "001/users/resend-invitation")), Void.class)
+                .getStatusCode();
         }
 
         private HttpStatusCode createUser(String email) {

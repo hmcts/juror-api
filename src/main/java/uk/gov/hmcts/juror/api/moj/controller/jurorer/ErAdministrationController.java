@@ -53,6 +53,23 @@ public class ErAdministrationController {
     }
 
     @IsBureauUser
+    @PostMapping(path = "/local-authorities/{laCode}/users/resend-invitation",
+        consumes = MediaType.APPLICATION_JSON_VALUE)
+    @Operation(summary = "Resend an existing ER Portal invitation email via GOV.UK Notify")
+    public ResponseEntity<Void> resendLaUserInvitation(
+        @PathVariable("laCode") @Pattern(regexp = ValidationConstants.LA_CODE) String laCode,
+        @RequestBody @Valid LaUserEmailDto request
+    ) {
+        log.info("Bureau user {} attempting to resend an LA invitation for authority {}",
+            SecurityUtil.getActiveLogin(), laCode);
+        if (laUserService.resendInvitation(request.getEmail(), laCode)) {
+            return ResponseEntity.noContent().build();
+        }
+
+        return ResponseEntity.status(HttpStatus.CONFLICT).build();
+    }
+
+    @IsBureauUser
     @DeleteMapping(path = "/local-authorities/{laCode}/users", consumes = MediaType.APPLICATION_JSON_VALUE)
     @Operation(summary = "Delete an ER Portal user membership from a Local Authority")
     public ResponseEntity<Void> deleteLaUser(

@@ -43,6 +43,25 @@ public interface LaUserRepository extends CrudRepository<LaUser, String>, Queryd
 
     @Modifying
     @Query(value = """
+        INSERT INTO juror_er.user_invitation (object_id, email, redeem_url)
+        VALUES (lower(:objectId), :email, :redeemUrl)
+        ON CONFLICT (object_id) DO UPDATE SET email = EXCLUDED.email, redeem_url = EXCLUDED.redeem_url
+        """, nativeQuery = true)
+    void saveInvitation(@Param("objectId") String objectId, @Param("email") String email,
+                        @Param("redeemUrl") String redeemUrl);
+
+    @Query(value = """
+        SELECT redeem_url FROM juror_er.user_invitation
+        WHERE object_id = lower(:objectId) AND upper(email) = upper(:email)
+        """, nativeQuery = true)
+    Optional<String> findInvitationLink(@Param("objectId") String objectId, @Param("email") String email);
+
+    @Modifying
+    @Query(value = "DELETE FROM juror_er.user_invitation WHERE object_id = lower(:objectId)", nativeQuery = true)
+    void deleteInvitation(@Param("objectId") String objectId);
+
+    @Modifying
+    @Query(value = """
         UPDATE juror_er."user" SET object_id = :objectId, status = :status
         WHERE UPPER(username) = UPPER(:email) AND (object_id IS NULL OR TRIM(object_id) = '')
         """, nativeQuery = true)
