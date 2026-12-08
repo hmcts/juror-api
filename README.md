@@ -169,6 +169,8 @@ is updated.
 New invitations start as `PENDING_ACCEPTANCE`. The first successful ER Portal
 sign-in marks all memberships for that Entra identity as `ACCEPTED`.
 Older memberships with no recorded sign-in or invitation status are `UNKNOWN`.
+The bureau dashboard endpoint `GET /api/v1/moj/er-dashboard/local-authority-info/{laCode}`
+returns a `users` array with `email` and `status` for each LA user.
 
 Configure the Entra app registration with admin consent for the Microsoft Graph
 application permission `User.Invite.All` and enable B2B invitations in the

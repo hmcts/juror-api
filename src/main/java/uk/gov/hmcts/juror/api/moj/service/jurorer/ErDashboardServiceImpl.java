@@ -205,6 +205,9 @@ public class ErDashboardServiceImpl implements ErDashboardService {
 
         List<LaUser> laUsers = laUserService.findUsersByLaCode(laCode);
         localAuthorityInfoResponseDto.setEmailAddresses(laUsers.stream().map(LaUser::getUsername).toList());
+        localAuthorityInfoResponseDto.setUsers(laUsers.stream()
+            .map(user -> new LocalAuthorityInfoResponseDto.LaUserInfo(user.getUsername(), user.getStatus()))
+            .toList());
 
         List<ReminderHistory> reminderHistory = reminderHistoryRepository.findByLaCodeOrderByTimeSentDesc(laCode);
 

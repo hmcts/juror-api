@@ -16,6 +16,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 import uk.gov.hmcts.juror.api.AbstractIntegrationTest;
+import uk.gov.hmcts.juror.api.jurorer.domain.LaUserStatus;
 import uk.gov.hmcts.juror.api.jurorer.domain.UploadStatus;
 import uk.gov.hmcts.juror.api.moj.controller.jurorer.ErDashboardStatsResponseDto;
 import uk.gov.hmcts.juror.api.moj.controller.jurorer.ErLocalAuthorityStatusRequestDto;
@@ -504,6 +505,11 @@ class ErDashboardControllerITest extends AbstractIntegrationTest {
             assertThat(infoResponseDto.getEmailAddresses())
                 .containsExactlyInAnyOrder("test_user1@localauthority1.council.uk",
                                            "test_user2@localauthority1.council.uk");
+            assertThat(infoResponseDto.getUsers()).containsExactlyInAnyOrder(
+                new LocalAuthorityInfoResponseDto.LaUserInfo(
+                    "test_user1@localauthority1.council.uk", LaUserStatus.ACCEPTED),
+                new LocalAuthorityInfoResponseDto.LaUserInfo(
+                    "test_user2@localauthority1.council.uk", LaUserStatus.PENDING_ACCEPTANCE));
             assertThat(infoResponseDto.getNotes()).isEqualTo("some test notes");
             assertThat(infoResponseDto.getReminderHistory()).hasSize(1);
             LocalAuthorityInfoResponseDto.ReminderHistoryInfo reminder1 =
@@ -543,6 +549,7 @@ class ErDashboardControllerITest extends AbstractIntegrationTest {
             assertThat(infoResponseDto.getEmailRequestStatus()).isNull();
             assertThat(infoResponseDto.getDateEmailRequestSent()).isNull();
             assertThat(infoResponseDto.getEmailAddresses()).isEmpty();
+            assertThat(infoResponseDto.getUsers()).isEmpty();
             assertThat(infoResponseDto.getNotes()).isEqualTo("previously Shepway");
             assertThat(infoResponseDto.getReminderHistory()).isNull();
             assertThat(infoResponseDto.getInactiveInfo()).isNotNull();
