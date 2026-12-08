@@ -24,6 +24,7 @@ import uk.gov.hmcts.juror.api.jurorer.controller.dto.LaUserCreationDto;
 import uk.gov.hmcts.juror.api.jurorer.controller.dto.LaUserEmailDto;
 import uk.gov.hmcts.juror.api.jurorer.service.LaUserService;
 import uk.gov.hmcts.juror.api.moj.service.jurorer.ErAdministrationService;
+import uk.gov.hmcts.juror.api.moj.utils.SecurityUtil;
 import uk.gov.hmcts.juror.api.validation.ValidationConstants;
 
 @Slf4j
@@ -44,6 +45,8 @@ public class ErAdministrationController {
         @PathVariable("laCode") @Pattern(regexp = ValidationConstants.LA_CODE) String laCode,
         @RequestBody @Valid LaUserEmailDto request
     ) {
+        log.info("Bureau user {} attempting to add an LA user for authority {}",
+            SecurityUtil.getActiveLogin(), laCode);
         return erAdministrationService.createLaUser(request.getEmail(), laCode)
             .map(user -> ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).body(user))
             .orElseGet(() -> ResponseEntity.status(HttpStatus.CONFLICT).build());
@@ -56,6 +59,8 @@ public class ErAdministrationController {
         @PathVariable("laCode") @Pattern(regexp = ValidationConstants.LA_CODE) String laCode,
         @RequestBody @Valid LaUserEmailDto request
     ) {
+        log.info("Bureau user {} attempting to delete an LA user from authority {}",
+            SecurityUtil.getActiveLogin(), laCode);
         laUserService.deleteLaUser(request.getEmail(), laCode);
         return ResponseEntity.noContent().build();
     }
