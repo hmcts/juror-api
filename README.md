@@ -158,6 +158,11 @@ GOV.UK Notify. A false `inviteEmailSent` means Notify did not confirm the send,
 and the response still provides the link for manual delivery. An existing
 membership returns `409 Conflict`.
 
+The bureau can add LA users only if their email domain is in
+`juror_er.allowed_email_domain`. Entries match the exact domain and its
+subdomains, case-insensitively. The initial entry is `gov.uk`. An unlisted
+domain returns `403 Forbidden`.
+
 The bureau can add LA users through the electoral register deadline date.
 After that date, the endpoint returns `403 Forbidden`.
 

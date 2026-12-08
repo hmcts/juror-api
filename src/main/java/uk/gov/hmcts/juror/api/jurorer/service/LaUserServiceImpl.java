@@ -198,6 +198,11 @@ public class LaUserServiceImpl implements LaUserService {
     public Optional<LaUserCreationDto> createLaUser(String email, String laCode) {
         LocalAuthority localAuthority = requireActiveLocalAuthority(laCode);
         String username = email.toLowerCase(Locale.ROOT);
+        String emailDomain = username.substring(username.lastIndexOf('@') + 1);
+        if (!userRepository.isEmailDomainAllowed(emailDomain)) {
+            throw new MojException.Forbidden("The LA user email domain is not allowed", null);
+        }
+
         userRepository.lockUserByEmail(username);
         if (userRepository.existsByUsernameIgnoreCaseAndLocalAuthority(username, localAuthority)) {
             return Optional.empty();

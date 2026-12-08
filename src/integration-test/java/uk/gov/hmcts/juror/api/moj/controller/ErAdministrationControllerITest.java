@@ -8,6 +8,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentMatcher;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.TestRestTemplate;
@@ -99,8 +101,16 @@ class ErAdministrationControllerITest extends AbstractIntegrationTest {
     @BeforeEach
     void setUp() throws Exception {
         initHeadersBureau();
+        jdbcTemplate.update("""
+            INSERT INTO juror_er.allowed_email_domain (domain) VALUES ('council.uk')
+            ON CONFLICT (domain) DO NOTHING
+            """);
     }
 
+    @AfterEach
+    void removeTestEmailDomain() {
+        jdbcTemplate.update("DELETE FROM juror_er.allowed_email_domain WHERE domain = 'council.uk'");
+    }
 
     @Nested
     @DisplayName("GET /api/v1/moj/er-administration/deactivate-la")
@@ -496,7 +506,7 @@ class ErAdministrationControllerITest extends AbstractIntegrationTest {
     @DisplayName("Create a new LA user as a bureau user")
     @Sql({"/db/mod/truncate.sql", "/db/jurorer/teardownUsers.sql", "/db/jurorer/createUsers.sql"})
     class CreateLaUser {
-        private static final String NEW_USER = "test_new_user@example.invalid";
+        private static final String NEW_USER = "test_new_user@example.gov.uk";
 
         @AfterEach
         void removeCreatedUserAndAudit() {
@@ -509,7 +519,7 @@ class ErAdministrationControllerITest extends AbstractIntegrationTest {
         void createsUserAndAuditsOnceWhenRetriedWithDifferentCase() {
             stubInvitation(NEW_USER);
             ResponseEntity<JsonNode> result = restTemplate.exchange(
-                new RequestEntity<>(Map.of("email", "TEST_NEW_USER@example.invalid"), httpHeaders, HttpMethod.POST,
+                new RequestEntity<>(Map.of("email", "TEST_NEW_USER@EXAMPLE.GOV.UK"), httpHeaders, HttpMethod.POST,
                     URI.create(LOCAL_AUTHORITY_URL + "001/users")), JsonNode.class);
 
             assertThat(result.getStatusCode()).isEqualTo(HttpStatus.CREATED);
@@ -536,6 +546,22 @@ class ErAdministrationControllerITest extends AbstractIntegrationTest {
                     "action", "CREATED",
                     "timestamp_recorded", true
                 ));
+        }
+
+        @Nested
+        class DomainRestriction {
+
+            @ParameterizedTest
+            @ValueSource(strings = {
+                "test_user@example.invalid", "test_user@notgov.uk", "test_user@gov.uk.example.invalid"
+            })
+            void rejectsUnlistedAndLookalikeDomains(String email) {
+                assertThat(createUser(email)).isEqualTo(HttpStatus.FORBIDDEN);
+                verifyNoInteractions(entraInvitationClient, notifyClient);
+                assertThat(jdbcTemplate.queryForList("""
+                    SELECT 1 FROM juror_er."user" WHERE username = ?
+                    """, email)).isEmpty();
+            }
         }
 
         @Nested

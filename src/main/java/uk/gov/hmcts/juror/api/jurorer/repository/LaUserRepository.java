@@ -31,6 +31,14 @@ public interface LaUserRepository extends CrudRepository<LaUser, String>, Queryd
     Optional<LaUser> findFirstByLocalAuthorityAndLastLoggedInNotNullOrderByLastLoggedInDesc(
                                                                                 LocalAuthority localAuthority);
 
+    @Query(value = """
+        SELECT EXISTS (
+            SELECT 1 FROM juror_er.allowed_email_domain
+            WHERE :emailDomain = domain OR right(:emailDomain, length(domain) + 1) = '.' || domain
+        )
+        """, nativeQuery = true)
+    boolean isEmailDomainAllowed(@Param("emailDomain") String emailDomain);
+
     boolean existsByUsernameIgnoreCaseAndLocalAuthority(String username, LocalAuthority localAuthority);
 
     // Serialize provisioning for the same normalized email across all authorities and API instances.

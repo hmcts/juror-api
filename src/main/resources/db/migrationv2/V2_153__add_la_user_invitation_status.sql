@@ -23,3 +23,11 @@ CREATE TABLE IF NOT EXISTS juror_er.user_invitation (
     email varchar(200) NOT NULL,
     redeem_url text NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS juror_er.allowed_email_domain (
+    domain varchar(253) PRIMARY KEY CHECK (domain <> '' AND domain = lower(domain))
+);
+
+INSERT INTO juror_er.allowed_email_domain (domain)
+VALUES ('gov.uk')
+ON CONFLICT (domain) DO NOTHING;
