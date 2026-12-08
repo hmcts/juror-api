@@ -147,3 +147,44 @@ is dependent, such as web services, Notify etc.
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
 
+
+### ER portal user provisioning
+
+The bureau endpoint `POST /api/v1/moj/er-administration/local-authorities/{laCode}/users`
+accepts an `email` and returns `201 Created` with `objectId`. If the API creates an
+Entra invitation, the response also includes `inviteRedeemUrl` and
+`inviteEmailSent`. The API stores the object ID before requesting delivery via
+GOV.UK Notify. A false `inviteEmailSent` means Notify did not confirm the send,
+and the response still provides the link for manual delivery. An existing
+membership returns `409 Conflict`.
+
+Set `NOTIFY_ER_INVITE` in `juror_mod.app_setting` to the real Notify template
+ID. The template takes `inviteURL` and `GREETINGS` placeholders. The migration
+seeds a dummy ID, which leaves automatic sending unavailable until the setting
+is updated.
+
+New invitations start as `PENDING_ACCEPTANCE`. The first successful ER Portal
+sign-in marks all memberships for that Entra identity as `ACCEPTED`.
+Older memberships with no recorded sign-in or invitation status are `UNKNOWN`.
+
+Configure the Entra app registration with admin consent for the Microsoft Graph
+application permission `User.Invite.All` and enable B2B invitations in the
+target tenant. Grant admin consent for `User.ReadWrite.All` to enable removal
+of Entra users when their last LA membership is deleted. This assumes the
+configured Entra tenant's LA accounts are managed by the ER Portal.
+
+The bureau `DELETE` endpoint soft-deletes the Entra account when no LA
+membership references its object ID. If Entra refuses the request, the API
+returns `503 Service Unavailable` and rolls back the membership deletion.
+
+Set the following for each deployment.
+
+| Application property | Local environment variable | Value |
+| --- | --- | --- |
+| `secrets.juror.azure-app-id` | `AZURE_APP_ID` | Application (client) ID |
+| `secrets.juror.azure-tenant-id` | `AZURE_TENANT_ID` | Directory (tenant) ID |
+| `secrets.juror.azure-client-secret` | `AZURE_CLIENT_SECRET` | Client secret value |
+| `entra.invitation.redirect-url` | `ENTRA_INVITE_REDIRECT_URL` | HTTPS page to open after invitation redemption |
+
+Helm mounts the three Azure values from the `juror` Key Vault. Set
+`ENTRA_INVITE_REDIRECT_URL` in the deployment environment for the intended ER portal.

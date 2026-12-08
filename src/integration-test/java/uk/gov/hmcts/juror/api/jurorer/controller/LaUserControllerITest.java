@@ -22,6 +22,7 @@ import org.springframework.test.context.junit.jupiter.SpringExtension;
 import uk.gov.hmcts.juror.api.AbstractIntegrationTest;
 import uk.gov.hmcts.juror.api.config.jurorer.JurorErJwtPayload;
 import uk.gov.hmcts.juror.api.jurorer.controller.dto.LaUserDetailsDto;
+import uk.gov.hmcts.juror.api.jurorer.domain.LaUserStatus;
 
 import java.net.URI;
 import java.util.Collections;
@@ -72,6 +73,8 @@ class LaUserControllerITest extends AbstractIntegrationTest {
                 assertThat(laUserDetailsDto.getLaUserDetails()).hasSize(2);
 
                 List<LaUserDetailsDto.LaUserDetails> laUsers = laUserDetailsDto.getLaUserDetails();
+                assertThat(laUsers).extracting(LaUserDetailsDto.LaUserDetails::getStatus)
+                    .containsOnly(LaUserStatus.UNKNOWN);
                 assertThat(laUsers).extracting("username")
                     .containsExactlyInAnyOrder("test_user1@localauthority1.council.uk",
                                                         "test_user2@localauthority1.council.uk");

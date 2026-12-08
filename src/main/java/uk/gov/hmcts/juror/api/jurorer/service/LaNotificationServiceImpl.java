@@ -23,6 +23,7 @@ import uk.gov.hmcts.juror.api.jurorer.repository.ReminderHistoryRepository;
 import uk.gov.hmcts.juror.api.moj.service.AppSettingService;
 import uk.gov.hmcts.juror.api.moj.utils.SecurityUtil;
 
+import java.net.URI;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -47,6 +48,8 @@ public class LaNotificationServiceImpl implements LaNotificationService {
     private final AppSettingService appSettingService;
     private final DeadlineRepository deadlineRepository;
     private final ReminderHistoryRepository reminderHistoryRepository;
+
+    private static final String UNCONFIGURED_INVITE_TEMPLATE_ID = "00000000-0000-0000-0000-000000000000";
 
     // Template placeholders
     private static final String TEMPLATE_PLACEHOLDER_GREETING = "GREETING";
@@ -197,6 +200,20 @@ public class LaNotificationServiceImpl implements LaNotificationService {
             .successfulNotificationsSent(successCount)
             .failedNotifications(failedNotifications)
             .build();
+    }
+
+    @Override
+    public boolean sendInvitation(String email, URI redeemUrl, String objectId) {
+        String templateId = appSettingService.getNotifyErInviteTemplateId();
+        if (!StringUtils.hasText(templateId) || UNCONFIGURED_INVITE_TEMPLATE_ID.equals(templateId)) {
+            log.warn("NOTIFY_ER_INVITE has no configured template ID");
+            return false;
+        }
+
+        EmailNotification notification = new EmailNotification(templateId, email,
+            Map.of("INVITEURL", redeemUrl.toString(), "GREETINGS", getGreeting()));
+        notification.setReferenceNumber("ER_INVITE_" + objectId);
+        return notifyAdapter.sendSensitiveEmail(notification) != null;
     }
 
     @Override

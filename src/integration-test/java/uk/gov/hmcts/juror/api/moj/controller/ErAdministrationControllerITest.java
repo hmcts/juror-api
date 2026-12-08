@@ -1,5 +1,6 @@
 package uk.gov.hmcts.juror.api.moj.controller;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import lombok.RequiredArgsConstructor;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -7,6 +8,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentMatcher;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.TestRestTemplate;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -16,11 +18,15 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.RequestEntity;
 import org.springframework.http.ResponseEntity;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 import uk.gov.hmcts.juror.api.AbstractIntegrationTest;
+import uk.gov.hmcts.juror.api.jurorer.client.EntraInvitationClient;
 import uk.gov.hmcts.juror.api.jurorer.controller.dto.LaEmailDto;
 import uk.gov.hmcts.juror.api.jurorer.controller.dto.LaJwtDto;
+import uk.gov.hmcts.juror.api.jurorer.controller.dto.LaUserCreationDto;
 import uk.gov.hmcts.juror.api.jurorer.domain.Deadline;
 import uk.gov.hmcts.juror.api.jurorer.domain.EmailRequestStatus;
 import uk.gov.hmcts.juror.api.jurorer.domain.LaUser;
@@ -35,6 +41,10 @@ import uk.gov.hmcts.juror.api.moj.controller.jurorer.UpdateDeadlineRequestDto;
 import uk.gov.hmcts.juror.api.moj.controller.jurorer.UpdateDeadlineResponseDto;
 import uk.gov.hmcts.juror.api.moj.controller.jurorer.UpdateEmailRequestSentDto;
 import uk.gov.hmcts.juror.api.moj.domain.UserType;
+import uk.gov.hmcts.juror.api.moj.exception.MojException;
+import uk.gov.service.notify.NotificationClientApi;
+import uk.gov.service.notify.NotificationClientException;
+import uk.gov.service.notify.SendEmailResponse;
 
 import java.net.URI;
 import java.time.LocalDate;
@@ -44,22 +54,38 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 /**
  * Integration tests for the ER Administration controller.
  */
 
-@SuppressWarnings("PMD.ExcessiveImports")
+@SuppressWarnings({"PMD.ExcessiveImports", "PMD.CouplingBetweenObjects"})
 @ExtendWith(SpringExtension.class)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@TestPropertySource(properties = "notify.disabled=false")
 @RequiredArgsConstructor(onConstructor_ = @Autowired)
 class ErAdministrationControllerITest extends AbstractIntegrationTest {
 
+    private static final String INVITED_OBJECT_ID = "77777777-7777-7777-7777-777777777777";
+    private static final String INVITE_URL = "https://login.microsoftonline.com/redeem?token=synthetic";
     private static final String LOCAL_AUTHORITY_URL = "/api/v1/moj/er-administration/local-authorities/";
 
     static final String EXPECT_THE_STATUS_TO_BE_FORBIDDEN = "Expect the status to be forbidden.";
     @Autowired
     private TestRestTemplate restTemplate;
+
+    @MockitoBean
+    private EntraInvitationClient entraInvitationClient;
+
+    @MockitoBean
+    private NotificationClientApi notifyClient;
 
     private HttpHeaders httpHeaders;
 
@@ -407,12 +433,16 @@ class ErAdministrationControllerITest extends AbstractIntegrationTest {
                 EMAIL, PENDING_EMAIL);
             jdbcTemplate.update("DELETE FROM juror_er.\"user\" WHERE username IN (?, ?) AND la_code = '002'",
                 EMAIL, PENDING_EMAIL);
+            jdbcTemplate.update("""
+                UPDATE juror_er."user" SET object_id = NULL, status = 'UNKNOWN' WHERE username = ?
+                """, PENDING_EMAIL);
         }
 
         @Test
         void addsExistingEntraIdentityAndAllowsFileUploadsInTargetAuthority() {
             assertThat(addUser("002", "TEST_USER1@localauthority1.council.uk")).isEqualTo(HttpStatus.CREATED);
             assertThat(addUser("002", EMAIL)).isEqualTo(HttpStatus.CONFLICT);
+            verifyNoInteractions(entraInvitationClient, notifyClient);
             assertThat(jdbcTemplate.queryForList("""
                 SELECT la_code, object_id FROM juror_er."user" WHERE username = ?
                 """, EMAIL)).containsExactlyInAnyOrder(
@@ -444,12 +474,14 @@ class ErAdministrationControllerITest extends AbstractIntegrationTest {
         }
 
         @Test
-        void associatesExistingUserWithoutAnEntraIdentity() {
+        void provisionsAnExistingUserWithoutAnEntraIdentity() {
+            stubInvitation(PENDING_EMAIL);
             assertThat(addUser("002", PENDING_EMAIL)).isEqualTo(HttpStatus.CREATED);
             assertThat(addUser("002", PENDING_EMAIL)).isEqualTo(HttpStatus.CONFLICT);
             assertThat(jdbcTemplate.queryForList("""
-                SELECT la_code FROM juror_er."user" WHERE username = ? AND object_id IS NULL
-                """, String.class, PENDING_EMAIL)).containsExactlyInAnyOrder("001", "002");
+                SELECT la_code FROM juror_er."user" WHERE username = ? AND object_id = ?
+                """, String.class, PENDING_EMAIL, INVITED_OBJECT_ID)).containsExactlyInAnyOrder("001", "002");
+            verify(entraInvitationClient).invite(PENDING_EMAIL);
         }
 
         private HttpStatusCode addUser(String laCode, String email) {
@@ -471,12 +503,25 @@ class ErAdministrationControllerITest extends AbstractIntegrationTest {
 
         @Test
         void createsUserAndAuditsOnceWhenRetriedWithDifferentCase() {
-            assertThat(createUser("TEST_NEW_USER@example.invalid")).isEqualTo(HttpStatus.CREATED);
+            stubInvitation(NEW_USER);
+            ResponseEntity<JsonNode> result = restTemplate.exchange(
+                new RequestEntity<>(Map.of("email", "TEST_NEW_USER@example.invalid"), httpHeaders, HttpMethod.POST,
+                    URI.create(LOCAL_AUTHORITY_URL + "001/users")), JsonNode.class);
+
+            assertThat(result.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+            assertThat(result.getHeaders().getCacheControl()).isEqualTo("no-store");
+            assertThat(result.getBody()).isNotNull();
+            assertThat(result.getBody().path("objectId").asText()).isEqualTo(INVITED_OBJECT_ID);
+            assertThat(result.getBody().path("inviteRedeemUrl").asText()).isEqualTo(INVITE_URL);
+            assertThat(result.getBody().path("inviteEmailSent").booleanValue()).isFalse();
+            verifyNoInteractions(notifyClient);
             assertThat(createUser(NEW_USER)).isEqualTo(HttpStatus.CONFLICT);
+            verify(entraInvitationClient).invite(NEW_USER);
 
             assertThat(jdbcTemplate.queryForList("""
-                SELECT la_code, active FROM juror_er."user" WHERE username = ?
-                """, NEW_USER)).containsExactly(Map.of("la_code", "001", "active", true));
+                SELECT la_code, active, object_id FROM juror_er."user" WHERE username = ?
+                """, NEW_USER)).containsExactly(
+                Map.of("la_code", "001", "active", true, "object_id", INVITED_OBJECT_ID));
 
             assertThat(jdbcTemplate.queryForList("""
                 SELECT la_code, changed_by, action, changed_at IS NOT NULL AS timestamp_recorded
@@ -487,6 +532,120 @@ class ErAdministrationControllerITest extends AbstractIntegrationTest {
                     "action", "CREATED",
                     "timestamp_recorded", true
                 ));
+        }
+
+        @Nested
+        class InvitationDelivery {
+
+            private static final String TEMPLATE_ID = "11111111-1111-4111-8111-111111111111";
+            private static final String REFERENCE = "ER_INVITE_" + INVITED_OBJECT_ID;
+            private static final ArgumentMatcher<Map<String, String>> PERSONALISATION = payload -> {
+                String greeting = payload.get("GREETINGS");
+                return INVITE_URL.equals(payload.get("INVITEURL"))
+                    && ("Morning".equals(greeting) || "Afternoon".equals(greeting));
+            };
+
+            @BeforeEach
+            void configureInviteTemplate() {
+                jdbcTemplate.update("""
+                    INSERT INTO juror_mod.app_setting (setting, value) VALUES ('NOTIFY_ER_INVITE', ?)
+                    ON CONFLICT (setting) DO UPDATE SET value = EXCLUDED.value
+                    """, TEMPLATE_ID);
+                stubInvitation(NEW_USER);
+            }
+
+            @AfterEach
+            void restoreInviteTemplate() {
+                jdbcTemplate.update("DELETE FROM juror_mod.app_setting WHERE setting = 'NOTIFY_ER_INVITE'");
+            }
+
+            @Test
+            void sendsTheInviteViaNotifyOnlyOnceEvenIfTheRequestIsRepeated() throws NotificationClientException {
+                when(notifyClient.sendEmail(eq(TEMPLATE_ID), eq(NEW_USER), argThat(PERSONALISATION), eq(REFERENCE)))
+                    .thenReturn(mock(SendEmailResponse.class));
+
+                ResponseEntity<JsonNode> response = createUserWithResponse();
+
+                assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+                assertThat(response.getBody()).isNotNull();
+                assertThat(response.getBody().path("inviteEmailSent").booleanValue()).isTrue();
+                assertThat(createUser(NEW_USER)).isEqualTo(HttpStatus.CONFLICT);
+                verify(notifyClient).sendEmail(eq(TEMPLATE_ID), eq(NEW_USER), argThat(PERSONALISATION), eq(REFERENCE));
+            }
+
+            @Test
+            void returnsTheLinkAndKeepsTheMembershipWhenNotifyRejectsTheSend() throws NotificationClientException {
+                when(notifyClient.sendEmail(eq(TEMPLATE_ID), eq(NEW_USER), argThat(PERSONALISATION), eq(REFERENCE)))
+                    .thenThrow(new NotificationClientException("Notify rejected the email"));
+
+                ResponseEntity<JsonNode> response = createUserWithResponse();
+
+                assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+                assertThat(response.getBody()).isNotNull();
+                assertThat(response.getBody().path("inviteEmailSent").booleanValue()).isFalse();
+                assertThat(response.getBody().path("inviteRedeemUrl").asText()).isEqualTo(INVITE_URL);
+                assertThat(jdbcTemplate.queryForObject("""
+                    SELECT status FROM juror_er."user" WHERE username = ? AND la_code = '001'
+                    """, String.class, NEW_USER)).isEqualTo("PENDING_ACCEPTANCE");
+                verify(notifyClient).sendEmail(eq(TEMPLATE_ID), eq(NEW_USER), argThat(PERSONALISATION), eq(REFERENCE));
+            }
+
+            private ResponseEntity<JsonNode> createUserWithResponse() {
+                return restTemplate.exchange(
+                    new RequestEntity<>(Map.of("email", NEW_USER), httpHeaders, HttpMethod.POST,
+                        URI.create(LOCAL_AUTHORITY_URL + "001/users")), JsonNode.class);
+            }
+        }
+
+        @Nested
+        class InvitationAcceptance {
+
+            @Test
+            void acceptsTheInvitationAcrossMembershipsOnFirstSuccessfulLogin() {
+                stubInvitation(NEW_USER);
+                assertThat(createUser(NEW_USER)).isEqualTo(HttpStatus.CREATED);
+                assertThat(sendUserRequest(HttpMethod.POST, "002", NEW_USER)).isEqualTo(HttpStatus.CREATED);
+
+                assertThat(loginToAuthority("003")).isEqualTo(HttpStatus.NOT_FOUND);
+                assertThat(membershipStatuses()).containsExactly(
+                    Map.of("la_code", "001", "status", "PENDING_ACCEPTANCE", "signed_in", false),
+                    Map.of("la_code", "002", "status", "PENDING_ACCEPTANCE", "signed_in", false));
+
+                assertThat(loginToAuthority("002")).isEqualTo(HttpStatus.OK);
+                assertThat(sendUserRequest(HttpMethod.POST, "003", NEW_USER)).isEqualTo(HttpStatus.CREATED);
+                assertThat(membershipStatuses()).containsExactly(
+                    Map.of("la_code", "001", "status", "ACCEPTED", "signed_in", false),
+                    Map.of("la_code", "002", "status", "ACCEPTED", "signed_in", true),
+                    Map.of("la_code", "003", "status", "ACCEPTED", "signed_in", false));
+                verify(entraInvitationClient).invite(NEW_USER);
+            }
+
+            private HttpStatusCode loginToAuthority(String laCode) {
+                HttpHeaders loginHeaders = new HttpHeaders();
+                loginHeaders.set(HttpHeaders.AUTHORIZATION, createHmacJwt());
+                return restTemplate.exchange(
+                    new RequestEntity<>(new LaEmailDto(INVITED_OBJECT_ID), loginHeaders, HttpMethod.POST,
+                        URI.create("/api/v1/auth/juror-er/jwt/" + laCode)), Void.class).getStatusCode();
+            }
+
+            private List<Map<String, Object>> membershipStatuses() {
+                return jdbcTemplate.queryForList("""
+                    SELECT la_code, status, last_logged_in IS NOT NULL AS signed_in
+                    FROM juror_er."user" WHERE username = ? ORDER BY la_code
+                    """, NEW_USER);
+            }
+        }
+
+        @Test
+        void returnsServiceUnavailableWithoutCreatingUserOrAuditWhenEntraFails() {
+            when(entraInvitationClient.invite(NEW_USER))
+                .thenThrow(new MojException.RemoteGatewayException("Unable to create Entra invitation", null));
+
+            assertThat(createUser(NEW_USER)).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+            assertThat(jdbcTemplate.queryForList("SELECT 1 FROM juror_er.\"user\" WHERE username = ?", NEW_USER))
+                .isEmpty();
+            assertThat(jdbcTemplate.queryForList("SELECT 1 FROM juror_er.user_audit WHERE username = ?", NEW_USER))
+                .isEmpty();
         }
 
         @Test
@@ -528,10 +687,15 @@ class ErAdministrationControllerITest extends AbstractIntegrationTest {
     @Sql({"/db/mod/truncate.sql", "/db/jurorer/teardownUsers.sql", "/db/jurorer/createUsers.sql"})
     class DeleteLaUser {
         private static final String TARGET_USER = "test_user3@localauthority2.council.uk";
+        private static final String SINGLE_MEMBERSHIP_USER = "test_user1@localauthority1.council.uk";
+        private static final String SINGLE_MEMBERSHIP_OBJECT_ID = "11111111-1111-1111-1111-111111111111";
+        private static final String UNLINKED_USER = "test_user2@localauthority1.council.uk";
 
         @AfterEach
         void removeDeletionAuditAndUpload() {
-            jdbcTemplate.update("DELETE FROM juror_er.user_audit WHERE username = ? AND la_code = '001'", TARGET_USER);
+            jdbcTemplate.update("""
+                DELETE FROM juror_er.user_audit WHERE username IN (?, ?, ?) AND la_code = '001'
+                """, TARGET_USER, SINGLE_MEMBERSHIP_USER, UNLINKED_USER);
             jdbcTemplate.update("DELETE FROM juror_er.file_uploads WHERE la_username = ? AND la_code = '001'",
                 TARGET_USER);
         }
@@ -547,6 +711,7 @@ class ErAdministrationControllerITest extends AbstractIntegrationTest {
             assertThat(deleteUser("TEST_USER3@localauthority2.council.uk"))
                 .isEqualTo(HttpStatus.NO_CONTENT);
             assertThat(deleteUser(TARGET_USER)).isEqualTo(HttpStatus.NOT_FOUND);
+            verifyNoInteractions(entraInvitationClient);
 
             assertThat(jdbcTemplate.queryForList("""
                 SELECT la_code FROM juror_er."user" WHERE username = ?
@@ -564,6 +729,33 @@ class ErAdministrationControllerITest extends AbstractIntegrationTest {
         }
 
         @Test
+        void deletesTheEntraAccountWhenItsLastMembershipIsRemoved() {
+            assertThat(deleteUser(SINGLE_MEMBERSHIP_USER)).isEqualTo(HttpStatus.NO_CONTENT);
+            verify(entraInvitationClient).deleteUser(SINGLE_MEMBERSHIP_OBJECT_ID);
+            assertThat(deleteUser(SINGLE_MEMBERSHIP_USER)).isEqualTo(HttpStatus.NOT_FOUND);
+        }
+
+        @Test
+        void keepsTheMembershipAndRollsBackAuditWhenEntraRejectsDeletion() {
+            doThrow(new MojException.RemoteGatewayException("Unable to delete Entra user", null))
+                .when(entraInvitationClient).deleteUser(SINGLE_MEMBERSHIP_OBJECT_ID);
+
+            assertThat(deleteUser(SINGLE_MEMBERSHIP_USER)).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+            assertThat(jdbcTemplate.queryForList("""
+                SELECT la_code FROM juror_er."user" WHERE username = ?
+                """, String.class, SINGLE_MEMBERSHIP_USER)).containsExactly("001");
+            assertThat(jdbcTemplate.queryForList("""
+                SELECT action FROM juror_er.user_audit WHERE username = ?
+                """, String.class, SINGLE_MEMBERSHIP_USER)).isEmpty();
+        }
+
+        @Test
+        void removesUnlinkedMembershipWithoutCallingEntra() {
+            assertThat(deleteUser(UNLINKED_USER)).isEqualTo(HttpStatus.NO_CONTENT);
+            verifyNoInteractions(entraInvitationClient);
+        }
+
+        @Test
         void rejectsInvalidEmail() {
             assertThat(deleteUser("invalid-email")).isEqualTo(HttpStatus.BAD_REQUEST);
         }
@@ -577,6 +769,11 @@ class ErAdministrationControllerITest extends AbstractIntegrationTest {
         private HttpStatusCode deleteUser(String email) {
             return sendUserRequest(HttpMethod.DELETE, "001", email);
         }
+    }
+
+    private void stubInvitation(String email) {
+        when(entraInvitationClient.invite(email))
+            .thenReturn(new LaUserCreationDto(INVITED_OBJECT_ID, URI.create(INVITE_URL)));
     }
 
     private HttpStatusCode sendUserRequest(HttpMethod method, String laCode, String email) {

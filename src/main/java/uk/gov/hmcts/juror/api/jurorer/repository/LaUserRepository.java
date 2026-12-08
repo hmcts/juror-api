@@ -9,6 +9,7 @@ import org.springframework.stereotype.Repository;
 import uk.gov.hmcts.juror.api.jurorer.domain.LaUser;
 import uk.gov.hmcts.juror.api.jurorer.domain.LocalAuthority;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -16,6 +17,8 @@ import java.util.Optional;
 public interface LaUserRepository extends CrudRepository<LaUser, String>, QuerydslPredicateExecutor<LaUser> {
 
     List<LaUser> findByObjectIdIgnoreCase(String objectId);
+
+    boolean existsByObjectIdIgnoreCase(String objectId);
 
     // there could be multiple users with the same email address but different local authorities
     List<LaUser> findByUsernameIgnoreCase(String username);
@@ -28,11 +31,44 @@ public interface LaUserRepository extends CrudRepository<LaUser, String>, Queryd
     Optional<LaUser> findFirstByLocalAuthorityAndLastLoggedInNotNullOrderByLastLoggedInDesc(
                                                                                 LocalAuthority localAuthority);
 
+    boolean existsByUsernameIgnoreCaseAndLocalAuthority(String username, LocalAuthority localAuthority);
+
+    // Serialize provisioning for the same normalized email across all authorities and API instances.
+    @Query(value = "SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(:email, 0))", nativeQuery = true)
+    int lockUserByEmail(@Param("email") String email);
+
+    // Serialize membership changes for the same Entra identity, including email aliases.
+    @Query(value = "SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(lower(:objectId), 1))", nativeQuery = true)
+    int lockUserByObjectId(@Param("objectId") String objectId);
+
+    @Modifying
+    @Query(value = """
+        UPDATE juror_er."user" SET object_id = :objectId, status = :status
+        WHERE UPPER(username) = UPPER(:email) AND (object_id IS NULL OR TRIM(object_id) = '')
+        """, nativeQuery = true)
+    void assignMissingIdentities(@Param("email") String email, @Param("objectId") String objectId,
+                                 @Param("status") String status);
+
+    @Modifying
+    @Query(value = """
+        UPDATE juror_er."user"
+        SET status = 'ACCEPTED',
+            last_logged_in = CASE WHEN la_code = :laCode THEN :loggedIn ELSE last_logged_in END
+        WHERE upper(object_id) = upper(:objectId) AND (status <> 'ACCEPTED' OR la_code = :laCode)
+          AND EXISTS (
+              SELECT 1 FROM juror_er."user" AS selected_membership
+              WHERE upper(selected_membership.object_id) = upper(:objectId)
+                AND selected_membership.la_code = :laCode AND selected_membership.active
+          )
+        """, nativeQuery = true)
+    int recordSuccessfulLogin(@Param("objectId") String objectId, @Param("laCode") String laCode,
+                               @Param("loggedIn") LocalDateTime loggedIn);
+
     @Modifying
     @Query(value = """
         WITH created_user AS (
-            INSERT INTO juror_er."user" (username, la_code, active, object_id)
-            SELECT :email, :laCode, true, :objectId
+            INSERT INTO juror_er."user" (username, la_code, active, object_id, status)
+            SELECT :email, :laCode, true, :objectId, :status
             WHERE NOT EXISTS (
                 SELECT 1 FROM juror_er."user"
                 WHERE UPPER(username) = UPPER(:email) AND la_code = :laCode
@@ -47,7 +83,8 @@ public interface LaUserRepository extends CrudRepository<LaUser, String>, Queryd
         @Param("email") String email,
         @Param("laCode") String laCode,
         @Param("createdBy") String createdBy,
-        @Param("objectId") String objectId
+        @Param("objectId") String objectId,
+        @Param("status") String status
     );
 
     @Modifying
