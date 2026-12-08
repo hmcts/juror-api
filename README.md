@@ -158,6 +158,9 @@ GOV.UK Notify. A false `inviteEmailSent` means Notify did not confirm the send,
 and the response still provides the link for manual delivery. An existing
 membership returns `409 Conflict`.
 
+The bureau can add LA users through the electoral register deadline date.
+After that date, the endpoint returns `403 Forbidden`.
+
 Set `NOTIFY_ER_INVITE` in `juror_mod.app_setting` to the real Notify template
 ID. The template takes `inviteURL` and `GREETINGS` placeholders. The migration
 seeds a dummy ID, which leaves automatic sending unavailable until the setting

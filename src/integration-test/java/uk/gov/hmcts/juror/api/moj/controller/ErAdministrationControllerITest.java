@@ -535,6 +535,53 @@ class ErAdministrationControllerITest extends AbstractIntegrationTest {
         }
 
         @Nested
+        class DeadlineRestriction {
+
+            private Optional<Deadline> originalDeadline;
+
+            @BeforeEach
+            void rememberCurrentDeadline() {
+                originalDeadline = deadlineRepository.getCurrentDeadline();
+            }
+
+            @AfterEach
+            void restoreDeadline() {
+                if (originalDeadline.isPresent()) {
+                    setDeadline(originalDeadline.get().getDeadlineDate());
+                } else {
+                    jdbcTemplate.update("DELETE FROM juror_er.deadline WHERE id = 1");
+                }
+            }
+
+            @Test
+            void allowsCreationOnTheDeadlineDate() {
+                setDeadline(LocalDate.now());
+                stubInvitation(NEW_USER);
+
+                assertThat(createUser(NEW_USER)).isEqualTo(HttpStatus.CREATED);
+                verify(entraInvitationClient).invite(NEW_USER);
+            }
+
+            @Test
+            void rejectsCreationAfterTheDeadlineBeforeProvisioning() {
+                setDeadline(LocalDate.now().minusDays(1));
+
+                assertThat(createUser(NEW_USER)).isEqualTo(HttpStatus.FORBIDDEN);
+                verifyNoInteractions(entraInvitationClient, notifyClient);
+                assertThat(jdbcTemplate.queryForList("""
+                    SELECT 1 FROM juror_er."user" WHERE username = ?
+                    """, NEW_USER)).isEmpty();
+            }
+
+            private void setDeadline(LocalDate deadline) {
+                jdbcTemplate.update("""
+                    INSERT INTO juror_er.deadline (id, deadline_date) VALUES (1, ?)
+                    ON CONFLICT (id) DO UPDATE SET deadline_date = EXCLUDED.deadline_date
+                    """, deadline);
+            }
+        }
+
+        @Nested
         class InvitationDelivery {
 
             private static final String TEMPLATE_ID = "11111111-1111-4111-8111-111111111111";

@@ -45,6 +45,10 @@ public class ErAdministrationServiceImpl implements ErAdministrationService {
 
     @Override
     public Optional<LaUserCreationDto> createLaUser(String email, String laCode) {
+        if (deadlineRepository.getCurrentDeadline().filter(Deadline::isOverdue).isPresent()) {
+            throw new MojException.Forbidden("LA users cannot be added after the electoral register deadline", null);
+        }
+
         String username = email.toLowerCase(Locale.ROOT);
         // The membership transaction commits before Notify receives the redemption link.
         return laUserService.createLaUser(username, laCode).map(user -> {
