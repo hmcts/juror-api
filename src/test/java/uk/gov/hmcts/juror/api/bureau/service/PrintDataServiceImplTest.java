@@ -32,6 +32,7 @@ import uk.gov.hmcts.juror.api.moj.xerox.LetterTestUtils;
 import java.time.LocalDate;
 import java.time.Month;
 import java.util.ArrayList;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
@@ -41,11 +42,12 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 
 @ExtendWith({SpringExtension.class, MockitoExtension.class})
 @MockitoSettings(strictness = Strictness.LENIENT)
-@SuppressWarnings("PMD.TooManyMethods")
+@SuppressWarnings({"PMD.TooManyMethods", "PMD.ExcessiveImports"})
 class PrintDataServiceImplTest {
     private MockedStatic<RepositoryUtils> mockRepositoryUtils;
     @Mock
@@ -279,5 +281,51 @@ class PrintDataServiceImplTest {
                 eq(formCode.getCode()),
                 (FormAttributeRepository) any()))
             .thenReturn(formAttribute);
+    }
+
+    @Test
+    void reprintsTheLatestInformationRequestWithANewHeaderAndKeepsTheExistingPayload() {
+        JurorPool pool = LetterTestUtils.testJurorPool(LocalDate.of(2026, 3, 2));
+        String details = "01 January 2025   Information requested for the juror";
+        BulkPrintData latest = BulkPrintData.builder().jurorNo(pool.getJurorNumber())
+            .extractedFlag(true).formAttribute(formAttribute).detailRec(details).build();
+        when(bulkPrintDataRepository.findByJurorNoAndFormAttributeFormTypeInOrderByCreationDateDesc(
+            pool.getJurorNumber(), List.of("5227", "5227C"))).thenReturn(List.of(latest));
+
+        printDataService.reprintRequestInfoLetter(pool);
+
+        ArgumentCaptor<BulkPrintData> saved = ArgumentCaptor.forClass(BulkPrintData.class);
+        verify(bulkPrintDataRepository).save(saved.capture());
+        BulkPrintData reprint = saved.getValue();
+        assertThat(reprint.getJurorNo()).isEqualTo(pool.getJurorNumber());
+        assertThat(reprint.getFormAttribute()).isSameAs(formAttribute);
+        assertThat(reprint.getCreationDate()).isEqualTo(LocalDate.now());
+        assertThat(reprint.getDetailRec()).startsWith(LetterBase.getDateOfLetter())
+            .endsWith("Information requested for the juror");
+        assertThat(reprint.isExtractedFlag()).isFalse();
+        assertThat(latest.getDetailRec()).isEqualTo(details);
+    }
+
+    @Test
+    void rejectsAReprintWhenThereIsNoPriorInformationRequest() {
+        JurorPool pool = LetterTestUtils.testJurorPool(LocalDate.of(2026, 3, 2));
+
+        assertThatExceptionOfType(MojException.InternalServerError.class)
+            .isThrownBy(() -> printDataService.reprintRequestInfoLetter(pool))
+            .withMessageContaining("no existing request info letter");
+        verify(bulkPrintDataRepository, times(0)).save(any());
+    }
+
+    @Test
+    void removesOnlyTodaysQueuedLettersWithTheRequestedForms() {
+        JurorPool pool = LetterTestUtils.testJurorPool(LocalDate.of(2026, 3, 2));
+        List<BulkPrintData> queued = List.of(BulkPrintData.builder().jurorNo(pool.getJurorNumber()).build());
+        when(bulkPrintDataRepository.findByJurorNoAndCreationDateAndFormAttributeFormTypeIn(
+            pool.getJurorNumber(), LocalDate.now(), List.of(FormCode.ENG_DBD_SUMMONS.getCode())))
+            .thenReturn(queued);
+
+        printDataService.removeQueuedLetterForJuror(pool, List.of(FormCode.ENG_DBD_SUMMONS));
+
+        verify(bulkPrintDataRepository).deleteAll(queued);
     }
 }

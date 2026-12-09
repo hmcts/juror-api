@@ -50,7 +50,7 @@ import static org.mockito.Mockito.when;
 
 @SuppressWarnings({
     "PMD.ExcessiveImports",
-    "PMD.TooManyMethods"})
+    "PMD.TooManyMethods", "PMD.CouplingBetweenObjects"})
 class JurorHistoryServiceImplTest {
     private final JurorHistoryService jurorHistoryService;
     private final Clock clock;
@@ -689,6 +689,60 @@ class JurorHistoryServiceImplTest {
         assertValuesAdditional(jurorPool, "TEST_USER", date, attendanceAuditNumber,
             new JurorHistoryPartHistoryJurorHistoryExpectedValues(HistoryCodeMod.POOL_ATTENDANCE,
                 null));
+    }
+
+
+    @Test
+    void recordsAnExcusalEmailWithItsOriginalDecisionDateAndReason() {
+        JurorPool pool = createJurorPool();
+        LocalDate decision = LocalDate.of(2026, 3, 2);
+        pool.getJuror().setExcusalDate(decision);
+        pool.getJuror().setExcusalCode("S");
+        mockCurrentUser("test-officer");
+
+        jurorHistoryService.createExcusedLetter(pool, CommunicationChannel.EMAIL);
+
+        assertValuesAdditional(pool, "test-officer", decision, "S",
+            new JurorHistoryPartHistoryJurorHistoryExpectedValues(HistoryCodeMod.EXCUSED_LETTER, "Excusal Email"));
+    }
+
+    @Test
+    void recordsARefusedExcusalWithTheSelectedChannel() {
+        JurorPool pool = createJurorPool();
+        LocalDate decision = LocalDate.of(2026, 3, 2);
+        pool.getJuror().setExcusalDate(decision);
+        pool.getJuror().setExcusalCode("S");
+        mockCurrentUser("test-officer");
+
+        jurorHistoryService.createNonExcusedLetterHistory(pool, "Excusal Denied Letter", CommunicationChannel.LETTER);
+
+        assertValuesAdditional(pool, "test-officer", decision, "S",
+            new JurorHistoryPartHistoryJurorHistoryExpectedValues(HistoryCodeMod.NON_EXCUSED_LETTER,
+                "Excusal Denied Letter"));
+    }
+
+    @Test
+    void recordsPostponementCorrespondenceWithTheNewDate() {
+        JurorPool pool = createJurorPool();
+        LocalDate postponed = LocalDate.of(2026, 3, 16);
+        pool.setDeferralDate(postponed);
+        pool.setDeferralCode("P");
+        mockCurrentUser("test-officer");
+
+        jurorHistoryService.createPostponementLetterHistory(pool, "Postponed Letter", CommunicationChannel.EMAIL);
+
+        assertValuesAdditional(pool, "test-officer", postponed, "P",
+            new JurorHistoryPartHistoryJurorHistoryExpectedValues(HistoryCodeMod.POSTPONED_LETTER, "Postponed Email"));
+    }
+
+    @Test
+    void rejectsPostponementHistoryWithoutThePostponementReason() {
+        JurorPool pool = createJurorPool();
+        pool.setDeferralDate(LocalDate.of(2026, 3, 16));
+        pool.setDeferralCode("S");
+
+        assertThrows(MojException.InternalServerError.class, () ->
+            jurorHistoryService.createPostponementLetterHistory(pool, "Postponed Letter", CommunicationChannel.LETTER));
     }
 
     private void assertValuesAdditional(JurorPool jurorPool, String userId,

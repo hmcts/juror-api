@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Answers;
 import org.mockito.ArgumentCaptor;
@@ -25,6 +26,7 @@ import uk.gov.hmcts.juror.api.moj.controller.request.JurorAppearanceDto;
 import uk.gov.hmcts.juror.api.moj.controller.request.JurorsToDismissRequestDto;
 import uk.gov.hmcts.juror.api.moj.controller.request.jurormanagement.ConfirmAttendanceDto;
 import uk.gov.hmcts.juror.api.moj.controller.request.jurormanagement.JurorNonAttendanceDto;
+import uk.gov.hmcts.juror.api.moj.controller.request.jurormanagement.ModifyConfirmedAttendanceDto;
 import uk.gov.hmcts.juror.api.moj.controller.request.jurormanagement.RetrieveAttendanceDetailsDto;
 import uk.gov.hmcts.juror.api.moj.controller.request.jurormanagement.UpdateAttendanceDateDto;
 import uk.gov.hmcts.juror.api.moj.controller.request.jurormanagement.UpdateAttendanceDto;
@@ -3573,4 +3575,95 @@ class JurorAppearanceServiceTest {
 
     }
 
+
+    @Nested
+    class ConfirmedAttendanceEdits {
+
+        @ParameterizedTest
+        @CsvSource({
+            "ATTENDANCE, FULL_DAY, false, false",
+            "NON_ATTENDANCE, NON_ATTENDANCE, false, true",
+            "ABSENCE, ABSENT, true, false"
+        })
+        void savesAndRecalculatesTheModifiedAttendance(
+            ModifyConfirmedAttendanceDto.ModifyAttendanceType modification, AttendanceType expectedType,
+            boolean noShow, boolean nonAttendance) {
+            Appearance appearance = buildAppearance(JUROR1, LocalTime.of(9, 0), LocalTime.of(16, 0),
+                EXPENSE_ENTERED);
+            LocalDate date = appearance.getAttendanceDate();
+            givenAppearance(appearance);
+            when(appearanceRepository.findByLocCodeAndJurorNumberAndAttendanceDate(LOC_415, JUROR1, date))
+                .thenReturn(Optional.of(appearance));
+            when(jurorRepository.findById(JUROR1)).thenReturn(Optional.of(new Juror()));
+            when(appearanceRepository.findAllByJurorNumber(JUROR1)).thenReturn(List.of(appearance));
+            ModifyConfirmedAttendanceDto request = ModifyConfirmedAttendanceDto.builder().jurorNumber(JUROR1)
+                .attendanceDate(date).modifyAttendanceType(modification)
+                .checkInTime(LocalTime.of(10, 0)).checkOutTime(LocalTime.of(17, 0)).build();
+
+            jurorAppearanceService.modifyConfirmedAttendance(request);
+
+            assertThat(appearance.getAttendanceType()).isEqualTo(expectedType);
+            assertThat(appearance.getNoShow()).isEqualTo(noShow);
+            assertThat(appearance.getNonAttendanceDay()).isEqualTo(nonAttendance);
+            assertThat(appearance.getTimeIn()).isEqualTo(modification == ModifyConfirmedAttendanceDto
+                .ModifyAttendanceType.ATTENDANCE ? LocalTime.of(10, 0) : null);
+            verify(appearanceRepository).saveAndFlush(appearance);
+            verify(jurorExpenseService).realignExpenseDetails(appearance);
+        }
+
+        @Test
+        void deletesAnUnapprovedAttendanceAndRecordsTheHistory() {
+            Appearance appearance = buildAppearance(JUROR1, null, null, EXPENSE_ENTERED);
+            appearance.setPoolNumber(JUROR_POOL_1);
+            givenAppearance(appearance);
+            when(jurorRepository.findById(JUROR1)).thenReturn(Optional.of(new Juror()));
+            JurorPool jurorPool = getJurorPool(new Juror(), IJurorStatus.RESPONDED);
+            when(jurorPoolService.getJurorPoolForJuror(JUROR1, JUROR_POOL_1)).thenReturn(jurorPool);
+
+            jurorAppearanceService.modifyConfirmedAttendance(ModifyConfirmedAttendanceDto.builder().jurorNumber(JUROR1)
+                .attendanceDate(appearance.getAttendanceDate())
+                .modifyAttendanceType(ModifyConfirmedAttendanceDto.ModifyAttendanceType.DELETE).build());
+
+            verify(appearanceRepository).delete(appearance);
+            verify(jurorHistoryService).createDeleteAttendanceHistory(jurorPool, appearance.getAttendanceDate());
+        }
+
+        @Test
+        void rejectsChangesWhenExpensesHaveBeenAuthorised() {
+            Appearance appearance = buildAppearance(JUROR1, null, null, AppearanceStage.EXPENSE_AUTHORISED);
+            givenAppearance(appearance);
+            ModifyConfirmedAttendanceDto request = ModifyConfirmedAttendanceDto.builder().jurorNumber(JUROR1)
+                .attendanceDate(appearance.getAttendanceDate())
+                .modifyAttendanceType(ModifyConfirmedAttendanceDto.ModifyAttendanceType.DELETE).build();
+
+            assertThatExceptionOfType(MojException.BusinessRuleViolation.class)
+                .isThrownBy(() -> jurorAppearanceService.modifyConfirmedAttendance(request))
+                .withMessageContaining("no approved expenses");
+            verify(appearanceRepository, never()).delete(appearance);
+        }
+
+        @Test
+        void mapsUnpaidAttendanceRowsToTheRequestedCourt() {
+            Tuple row = mock(Tuple.class);
+            LocalDate date = LocalDate.of(2026, 3, 2);
+            CourtLocation court = getCourtLocation();
+            when(row.get(0, String.class)).thenReturn(JUROR1);
+            when(row.get(1, LocalDate.class)).thenReturn(date);
+            when(appearanceRepository.getUnpaidAttendancesAtCourt(LOC_415)).thenReturn(List.of(row));
+            when(courtLocationRepository.findByLocCode(LOC_415)).thenReturn(Optional.of(court));
+
+            assertThat(jurorAppearanceService.getUnpaidAttendancesAtCourt(LOC_415)).singleElement()
+                .satisfies(result -> {
+                    assertThat(result.getJurorNumber()).isEqualTo(JUROR1);
+                    assertThat(result.getAttendanceDate()).isEqualTo(date);
+                    assertThat(result.getCourtLocation()).isSameAs(court);
+                });
+        }
+
+        private void givenAppearance(Appearance appearance) {
+            appearance.setLocCode(LOC_415);
+            when(appearanceRepository.findByCourtLocationLocCodeAndJurorNumberAndAttendanceDate(
+                LOC_415, JUROR1, appearance.getAttendanceDate())).thenReturn(Optional.of(appearance));
+        }
+    }
 }
