@@ -20,12 +20,14 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import uk.gov.hmcts.juror.api.config.security.IsBureauUser;
-import uk.gov.hmcts.juror.api.jurorer.controller.dto.LaUserCreationDto;
 import uk.gov.hmcts.juror.api.jurorer.controller.dto.LaUserEmailDto;
 import uk.gov.hmcts.juror.api.jurorer.service.LaUserService;
 import uk.gov.hmcts.juror.api.moj.service.jurorer.ErAdministrationService;
+import uk.gov.hmcts.juror.api.moj.service.jurorer.LaUserBatchService;
 import uk.gov.hmcts.juror.api.moj.utils.SecurityUtil;
 import uk.gov.hmcts.juror.api.validation.ValidationConstants;
+
+import java.util.List;
 
 @Slf4j
 @RestController
@@ -37,19 +39,19 @@ public class ErAdministrationController {
 
     private final ErAdministrationService erAdministrationService;
     private final LaUserService laUserService;
+    private final LaUserBatchService laUserBatchService;
 
     @IsBureauUser
     @PostMapping(path = "/local-authorities/{laCode}/users", consumes = MediaType.APPLICATION_JSON_VALUE)
-    @Operation(summary = "Create an ER Portal user or add an existing user to a Local Authority")
-    public ResponseEntity<LaUserCreationDto> createLaUser(
+    @Operation(summary = "Create or associate ER Portal users for a Local Authority")
+    public ResponseEntity<List<LaUserBatchResultDto>> createLaUser(
         @PathVariable("laCode") @Pattern(regexp = ValidationConstants.LA_CODE) String laCode,
-        @RequestBody @Valid LaUserEmailDto request
+        @RequestBody @Valid LaUserChangeRequestDto request
     ) {
         log.info("Bureau user {} attempting to add an LA user for authority {}",
             SecurityUtil.getActiveLogin(), laCode);
-        return erAdministrationService.createLaUser(request.getEmail(), laCode)
-            .map(user -> ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).body(user))
-            .orElseGet(() -> ResponseEntity.status(HttpStatus.CONFLICT).build());
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+            .body(laUserBatchService.createUsers(request.emailsToProcess(), laCode));
     }
 
     @IsBureauUser
@@ -71,15 +73,15 @@ public class ErAdministrationController {
 
     @IsBureauUser
     @DeleteMapping(path = "/local-authorities/{laCode}/users", consumes = MediaType.APPLICATION_JSON_VALUE)
-    @Operation(summary = "Delete an ER Portal user membership from a Local Authority")
-    public ResponseEntity<Void> deleteLaUser(
+    @Operation(summary = "Delete ER Portal user memberships from a Local Authority")
+    public ResponseEntity<List<LaUserBatchResultDto>> deleteLaUser(
         @PathVariable("laCode") @Pattern(regexp = ValidationConstants.LA_CODE) String laCode,
-        @RequestBody @Valid LaUserEmailDto request
+        @RequestBody @Valid LaUserChangeRequestDto request
     ) {
         log.info("Bureau user {} attempting to delete an LA user from authority {}",
             SecurityUtil.getActiveLogin(), laCode);
-        laUserService.deleteLaUser(request.getEmail(), laCode);
-        return ResponseEntity.noContent().build();
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+            .body(laUserBatchService.deleteUsers(request.emailsToProcess(), laCode));
     }
 
     @PutMapping(path = "/deactivate-la")

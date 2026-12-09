@@ -522,12 +522,15 @@ class ErAdministrationControllerITest extends AbstractIntegrationTest {
                 new RequestEntity<>(Map.of("email", "TEST_NEW_USER@EXAMPLE.GOV.UK"), httpHeaders, HttpMethod.POST,
                     URI.create(LOCAL_AUTHORITY_URL + "001/users")), JsonNode.class);
 
-            assertThat(result.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+            assertThat(result.getStatusCode()).isEqualTo(HttpStatus.OK);
             assertThat(result.getHeaders().getCacheControl()).isEqualTo("no-store");
             assertThat(result.getBody()).isNotNull();
-            assertThat(result.getBody().path("objectId").asText()).isEqualTo(INVITED_OBJECT_ID);
-            assertThat(result.getBody().path("inviteRedeemUrl").asText()).isEqualTo(INVITE_URL);
-            assertThat(result.getBody().path("inviteEmailSent").booleanValue()).isFalse();
+            assertThat(result.getBody().findValues("status")).extracting(JsonNode::asInt)
+                .containsExactly(HttpStatus.CREATED.value());
+            JsonNode user = result.getBody().get(0).path("user");
+            assertThat(user.path("objectId").asText()).isEqualTo(INVITED_OBJECT_ID);
+            assertThat(user.path("inviteRedeemUrl").asText()).isEqualTo(INVITE_URL);
+            assertThat(user.path("inviteEmailSent").booleanValue()).isFalse();
             verifyNoInteractions(notifyClient);
             assertThat(createUser(NEW_USER)).isEqualTo(HttpStatus.CONFLICT);
             verify(entraInvitationClient).invite(NEW_USER);
@@ -546,6 +549,48 @@ class ErAdministrationControllerITest extends AbstractIntegrationTest {
                     "action", "CREATED",
                     "timestamp_recorded", true
                 ));
+        }
+
+        @Nested
+        class BatchCreation {
+
+            @Test
+            void createsValidUsersAndReportsFailuresInInputOrder() {
+                String unlistedEmail = "test_user@example.invalid";
+                String existingEmail = "test_user1@localauthority1.council.uk";
+                String repeatedEmail = "TEST_NEW_USER@EXAMPLE.GOV.UK";
+                stubInvitation(NEW_USER);
+
+                ResponseEntity<JsonNode> response = sendBatchUserRequest(HttpMethod.POST,
+                    List.of(unlistedEmail, existingEmail, NEW_USER, repeatedEmail));
+
+                assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+                assertThat(response.getHeaders().getCacheControl()).isEqualTo("no-store");
+                assertThat(response.getBody()).isNotNull();
+                assertThat(response.getBody().findValues("email")).extracting(JsonNode::asText)
+                    .containsExactly(unlistedEmail, existingEmail, NEW_USER, repeatedEmail);
+                assertThat(response.getBody().findValues("status")).extracting(JsonNode::asInt)
+                    .containsExactly(403, 409, 201, 409);
+                assertThat(response.getBody().get(2).path("user").path("objectId").asText())
+                    .isEqualTo(INVITED_OBJECT_ID);
+                assertThat(response.getBody().get(2).path("user").path("inviteRedeemUrl").asText())
+                    .isEqualTo(INVITE_URL);
+                verify(entraInvitationClient).invite(NEW_USER);
+            }
+
+            @Test
+            void rejectsInvalidEmailSyntaxBeforeProcessingTheBatch() {
+                assertThat(sendBatchUserRequest(HttpMethod.POST, List.of(NEW_USER, "invalid-email")).getStatusCode())
+                    .isEqualTo(HttpStatus.BAD_REQUEST);
+                verifyNoInteractions(entraInvitationClient, notifyClient);
+            }
+
+            @Test
+            void rejectsAnEmptyBatch() {
+                assertThat(sendBatchUserRequest(HttpMethod.POST, List.of()).getStatusCode())
+                    .isEqualTo(HttpStatus.BAD_REQUEST);
+                verifyNoInteractions(entraInvitationClient, notifyClient);
+            }
         }
 
         @Nested
@@ -643,9 +688,9 @@ class ErAdministrationControllerITest extends AbstractIntegrationTest {
 
                 ResponseEntity<JsonNode> response = createUserWithResponse();
 
-                assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+                assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
                 assertThat(response.getBody()).isNotNull();
-                assertThat(response.getBody().path("inviteEmailSent").booleanValue()).isTrue();
+                assertThat(response.getBody().get(0).path("user").path("inviteEmailSent").booleanValue()).isTrue();
                 assertThat(createUser(NEW_USER)).isEqualTo(HttpStatus.CONFLICT);
                 verify(notifyClient).sendEmail(eq(TEMPLATE_ID), eq(NEW_USER), argThat(PERSONALISATION), eq(REFERENCE));
             }
@@ -657,10 +702,11 @@ class ErAdministrationControllerITest extends AbstractIntegrationTest {
 
                 ResponseEntity<JsonNode> response = createUserWithResponse();
 
-                assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+                assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
                 assertThat(response.getBody()).isNotNull();
-                assertThat(response.getBody().path("inviteEmailSent").booleanValue()).isFalse();
-                assertThat(response.getBody().path("inviteRedeemUrl").asText()).isEqualTo(INVITE_URL);
+                assertThat(response.getBody().get(0).path("user").path("inviteEmailSent").booleanValue()).isFalse();
+                assertThat(response.getBody().get(0).path("user").path("inviteRedeemUrl").asText())
+                    .isEqualTo(INVITE_URL);
                 assertThat(jdbcTemplate.queryForObject("""
                     SELECT status FROM juror_er."user" WHERE username = ? AND la_code = '001'
                     """, String.class, NEW_USER)).isEqualTo("PENDING_ACCEPTANCE");
@@ -870,6 +916,23 @@ class ErAdministrationControllerITest extends AbstractIntegrationTest {
         }
 
         @Test
+        void continuesDeletingAfterAnEntraFailureAndMissingMembership() {
+            doThrow(new MojException.RemoteGatewayException("Unable to delete Entra user", null))
+                .when(entraInvitationClient).deleteUser(SINGLE_MEMBERSHIP_OBJECT_ID);
+
+            ResponseEntity<JsonNode> response = sendBatchUserRequest(HttpMethod.DELETE,
+                List.of(SINGLE_MEMBERSHIP_USER, "test_absent@example.gov.uk", UNLINKED_USER));
+
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(response.getBody()).isNotNull();
+            assertThat(response.getBody().findValues("status")).extracting(JsonNode::asInt)
+                .containsExactly(503, 404, 204);
+            assertThat(jdbcTemplate.queryForList("""
+                SELECT username FROM juror_er."user" WHERE la_code = '001' AND username IN (?, ?)
+                """, String.class, SINGLE_MEMBERSHIP_USER, UNLINKED_USER)).containsExactly(SINGLE_MEMBERSHIP_USER);
+        }
+
+        @Test
         void rejectsInvalidEmail() {
             assertThat(deleteUser("invalid-email")).isEqualTo(HttpStatus.BAD_REQUEST);
         }
@@ -890,9 +953,25 @@ class ErAdministrationControllerITest extends AbstractIntegrationTest {
             .thenReturn(new LaUserCreationDto(INVITED_OBJECT_ID, URI.create(INVITE_URL)));
     }
 
+    private ResponseEntity<JsonNode> sendBatchUserRequest(HttpMethod method, List<String> emails) {
+        return restTemplate.exchange(new RequestEntity<>(Map.of("emails", emails), httpHeaders, method,
+            URI.create(LOCAL_AUTHORITY_URL + "001/users")), JsonNode.class);
+    }
+
     private HttpStatusCode sendUserRequest(HttpMethod method, String laCode, String email) {
-        return restTemplate.exchange(new RequestEntity<>(Map.of("email", email), httpHeaders, method,
-            URI.create(LOCAL_AUTHORITY_URL + laCode + "/users")), Void.class).getStatusCode();
+        ResponseEntity<JsonNode> response =
+            restTemplate.exchange(new RequestEntity<>(Map.of("email", email), httpHeaders, method,
+                URI.create(LOCAL_AUTHORITY_URL + laCode + "/users")), JsonNode.class);
+        if (!response.getStatusCode().is2xxSuccessful()) {
+            return response.getStatusCode();
+        }
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().isArray()).isTrue();
+        assertThat(response.getBody().size()).isEqualTo(1);
+        assertThat(response.getBody().get(0).path("email").asText()).isEqualTo(email);
+        return HttpStatusCode.valueOf(response.getBody().get(0).path("status").asInt());
     }
 
     private void initHeadersCourt() {

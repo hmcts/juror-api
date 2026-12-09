@@ -150,21 +150,29 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 ### ER portal user provisioning
 
-The bureau endpoint `POST /api/v1/moj/er-administration/local-authorities/{laCode}/users`
-accepts an `email` and returns `201 Created` with `objectId`. If the API creates an
-Entra invitation, the response also includes `inviteRedeemUrl` and
-`inviteEmailSent`. The API stores the object ID before requesting delivery via
-GOV.UK Notify. A false `inviteEmailSent` means Notify did not confirm the send,
-and the response still provides the link for manual delivery. An existing
-membership returns `409 Conflict`.
+The bureau endpoint `/api/v1/moj/er-administration/local-authorities/{laCode}/users`
+accepts `POST` to add users and `DELETE` to remove memberships. Both methods
+accept `{"email":"first@council.gov.uk"}` or
+`{"emails":["first@council.gov.uk","second@council.gov.uk"]}`.
+
+A valid request returns `200 OK` with an array containing the `email`, numeric
+`status` and any applicable `user` or `message` for each address in input order.
+Each address is processed independently. The single-email form returns an
+array with one result.
+
+A successful create result has status `201` and a `user` with its `objectId`.
+When the API creates an Entra invitation, `user` also includes `inviteRedeemUrl`
+and `inviteEmailSent`. A false `inviteEmailSent` means Notify did not confirm the
+send, and the link is available for manual delivery. An existing membership
+has result status `409`. A successful deletion has result status `204`.
 
 The bureau can add LA users only if their email domain is in
 `juror_er.allowed_email_domain`. Entries match the exact domain and its
 subdomains, case-insensitively. The initial entry is `gov.uk`. An unlisted
-domain returns `403 Forbidden`.
+domain has result status `403`.
 
 The bureau can add LA users through the electoral register deadline date.
-After that date, the endpoint returns `403 Forbidden`.
+After that date, each creation result has status `403`.
 
 Set `NOTIFY_ER_INVITE` in `juror_mod.app_setting` to the real Notify template
 ID. The template takes `inviteURL` and `GREETINGS` placeholders. The migration
@@ -193,7 +201,7 @@ configured Entra tenant's LA accounts are managed by the ER Portal.
 
 The bureau `DELETE` endpoint soft-deletes the Entra account when no LA
 membership references its object ID. If Entra refuses the request, the API
-returns `503 Service Unavailable` and rolls back the membership deletion.
+reports result status `503` and rolls back the membership deletion.
 
 Set the following for each deployment.
 
