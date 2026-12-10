@@ -1322,9 +1322,7 @@ public class JurorRecordServiceImpl implements JurorRecordService {
         juror.setPendingFirstName(pendingFirstName);
         juror.setPendingLastName(pendingLastName);
 
-        log.debug("Juror {} has provided an updated name for approval - original name: {}, new pending name {}",
-                  juror.getJurorNumber(), juror.getFirstName() + " " + juror.getLastName(),
-                  pendingFirstName + " " + pendingLastName);
+        log.debug("Juror {} has provided an updated name for approval", juror.getJurorNumber());
 
         jurorRepository.save(juror);
         log.trace("Exit setPendingNameChange");

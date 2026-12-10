@@ -82,14 +82,15 @@ public class JurorCommsEmailServiceImpl implements BureauProcessService {
                         invalidEmailAddress++;
                     } else {
                         log.error(
-                            "Unable to send Email comms for {}",
-                            pendingEmail.getJurorNo(), e
+                            "Unable to send Email comms for juror {} (exception type: {})",
+                            pendingEmail.getJurorNo(), e.getClass().getSimpleName()
                         );
                         commsfailed++;
                     }
                 } catch (Exception e) {
                     commsfailed++;
-                    log.error("Email Comms Processing : Juror Comms failed : {}", e.getMessage());
+                    log.error("Email Comms Processing : Juror {} comms failed (exception type: {})",
+                        pendingEmail.getJurorNo(), e.getClass().getSimpleName());
                 }
             }
             log.info("LetterService : Summary, identified:{}, sent:{}, failed:{},",
