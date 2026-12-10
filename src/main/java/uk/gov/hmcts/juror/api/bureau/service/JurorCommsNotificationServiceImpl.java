@@ -97,10 +97,10 @@ public class JurorCommsNotificationServiceImpl implements JurorCommsNotification
             }
             log.info("Sent Juror Notify Email Comms for juror {}", jurorDetails.getJurorNumber());
         } catch (NotifyApiException nae) {
-            log.warn("Failed to send to Notify service: {}", nae.getMessage());
+            log.error("Failed to send email to Notify for juror {}", jurorDetails.getJurorNumber(), nae);
             throw new JurorCommsNotificationServiceException("notifyApiAdapter failed to send", nae);
         } catch (Exception e) {
-            log.error("Error sending notification! {}", e.getMessage());
+            log.error("Error sending email notification for juror {}", jurorDetails.getJurorNumber(), e);
         }
 
         if (log.isDebugEnabled()) {
@@ -150,10 +150,10 @@ public class JurorCommsNotificationServiceImpl implements JurorCommsNotification
             }
             log.info("Sent Juror Notify SMS Comms for juror {}", jurorDetails.getJurorNumber());
         } catch (NotifyApiException nae) {
-            log.warn("Failed to send SMS to Notify service: {}", nae.getMessage());
+            log.error("Failed to send SMS to Notify for juror {}", jurorDetails.getJurorNumber(), nae);
             throw new JurorCommsNotificationServiceException("notifyApiAdapter failed to send SMS", nae);
         } catch (Exception e) {
-            log.error("Error sending SMS notification! {}", e.getMessage());
+            log.error("Error sending SMS notification for juror {}", jurorDetails.getJurorNumber(), e);
         }
 
         if (log.isDebugEnabled()) {
@@ -189,16 +189,16 @@ public class JurorCommsNotificationServiceImpl implements JurorCommsNotification
         try {
             if (notifyAdapter.sendCommsEmail(emailNotification) == null) {
                 throw new JurorCommsNotificationServiceException(
-                    "Failed to Send Comms to Notify : " + jurorDetails.getJurorNumber());
+                    "Failed to Send Comms to Notify for juror " + jurorDetails.getJurorNumber());
             }
 
         } catch (NotifyApiException nae) {
-            log.warn("Failed to send to Notify service: {}", nae.getMessage());
-            throw new JurorCommsNotificationServiceException("notifyApiAdapter failed to send", nae.getCause());
+            log.error("Failed to send email to Notify for juror {}", jurorDetails.getJurorNumber(), nae);
+            throw new JurorCommsNotificationServiceException("notifyApiAdapter failed to send", nae);
         } catch (JurorCommsNotificationServiceException e) {
             throw e;
         } catch (Exception e) {
-            log.error("Error sending notification! {}", e.getMessage());
+            log.error("Error sending email notification for juror {}", jurorDetails.getJurorNumber(), e);
             throw new JurorCommsNotificationServiceException(e.getMessage(), e);
         }
 
@@ -252,7 +252,6 @@ public class JurorCommsNotificationServiceImpl implements JurorCommsNotification
                 throw new JurorCommsNotificationServiceException("template type: " + jurorCommsNotifyTemplateType);
             }
         } catch (Exception e) {
-            log.info(" Here throwing exception ........");
             throw new JurorCommsNotificationServiceException(e.getMessage(), e);
         }
     }

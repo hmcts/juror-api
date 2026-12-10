@@ -7,6 +7,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnitRunner;
 import uk.gov.hmcts.juror.api.bureau.exception.JurorCommsNotificationServiceException;
+import uk.gov.hmcts.juror.api.juror.notify.NotifyApiException;
 import uk.gov.hmcts.juror.api.moj.client.contracts.SchedulerServiceClient;
 import uk.gov.hmcts.juror.api.moj.domain.BulkPrintData;
 import uk.gov.hmcts.juror.api.moj.domain.Juror;
@@ -15,6 +16,7 @@ import uk.gov.hmcts.juror.api.moj.enumeration.CommunicationChannel;
 import uk.gov.hmcts.juror.api.moj.enumeration.EmailStatus;
 import uk.gov.hmcts.juror.api.moj.repository.BulkPrintDataRepository;
 import uk.gov.hmcts.juror.api.moj.repository.JurorPoolRepository;
+import uk.gov.service.notify.NotificationClientException;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -78,6 +80,7 @@ public class JurorCommsEmailServiceImplTest {
         given(bulkPrintDataRepository.findByJurorNoAndIdAndCreationDate(anyString(), anyLong(), any(LocalDate.class)))
             .willReturn(List.of(pendingEmail));
 
+        LocalDate beforeProcessing = LocalDate.now();
         SchedulerServiceClient.Result result = service.process();
 
         verify(bulkPrintDataRepository).deleteDbdEmails();
@@ -85,6 +88,7 @@ public class JurorCommsEmailServiceImplTest {
 
         verify(bulkPrintDataRepository).saveAll(List.of(pendingEmail));
         assertThat(pendingEmail.getEmailStatus()).isEqualTo(EmailStatus.SENT);
+        assertThat(pendingEmail.getExtractedDate()).isBetween(beforeProcessing, LocalDate.now());
         assertThat(result.getStatus()).isEqualTo(SchedulerServiceClient.Result.Status.SUCCESS);
         assertThat(result.getMetaData()).containsEntry("COMMNS_SENT", "1");
     }
@@ -102,7 +106,30 @@ public class JurorCommsEmailServiceImplTest {
 
         verify(bulkPrintDataRepository, never()).saveAll(any());
         assertThat(pendingEmail.getEmailStatus()).isEqualTo(EmailStatus.PENDING);
+        assertThat(pendingEmail.getExtractedDate()).isNull();
         assertThat(result.getStatus()).isEqualTo(SchedulerServiceClient.Result.Status.PARTIAL_SUCCESS);
         assertThat(result.getMetaData()).containsEntry("COMMS_FAILED", "1");
+    }
+
+    @Test
+    public void process_InvalidEmailRejectedByNotify_CountsInvalidAddressAndLeavesEmailPending() {
+        given(bulkPrintDataRepository.findByCommunicationChannelAndEmailStatus(
+            CommunicationChannel.EMAIL, EmailStatus.PENDING)).willReturn(List.of(pendingEmail));
+        given(jurorPoolRepository.findByJurorJurorNumberAndIsActiveAndOwner(anyString(), anyBoolean(), anyString()))
+            .willReturn(jurorPool);
+        NotificationClientException rejection = new NotificationClientException(
+            "Status code: 400 {\"errors\":[{\"error\":\"ValidationError\","
+                + "\"message\":\"email_address Not a valid email address\"}],\"status_code\":400}");
+        NotifyApiException notifyFailure = new NotifyApiException("Failed to send Juror Comms via Notify", rejection);
+        willThrow(new JurorCommsNotificationServiceException("notifyApiAdapter failed to send", notifyFailure))
+            .given(jurorCommsNotificationService).sendJurorEmailComms(jurorPool, DIGITAL_DEFERRAL_TEMPLATE);
+
+        SchedulerServiceClient.Result result = service.process();
+
+        verify(bulkPrintDataRepository, never()).saveAll(any());
+        assertThat(pendingEmail.getEmailStatus()).isEqualTo(EmailStatus.PENDING);
+        assertThat(result.getMetaData())
+            .containsEntry("INVALID_EMAIL_ADDRESS", "1")
+            .containsEntry("COMMS_FAILED", "0");
     }
 }
