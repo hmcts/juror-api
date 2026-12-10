@@ -13,10 +13,12 @@ import uk.gov.hmcts.juror.api.moj.report.DataType;
 import uk.gov.hmcts.juror.api.moj.repository.PoolRequestRepository;
 
 import java.time.LocalDate;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -136,5 +138,44 @@ class PoolRatioReportTest extends AbstractStandardReportTestSupport<PoolRatioRep
         StandardReportRequest request = getValidRequest();
         request.setCourts(List.of());
         assertValidationFails(request, new ValidationFailure("courts", "must not be empty"));
+    }
+
+    @Test
+    void combinesPoolTotalsByCourtAndHandlesZeroDenominators() {
+        AbstractReportResponse.TableData<StandardTableData> table = new StandardReportResponse.TableData<>();
+        table.setData(new StandardTableData(List.of(
+            row("Example Court (415)", 20, 2, 16, 10),
+            row("Example Court (415)", 10, 3, 14, 15),
+            row("Other Court (416)", 5, 5, 5, 5))));
+
+        report.postProcessTableData(getValidRequest(), table);
+
+        assertThat(table.getData()).hasSize(2);
+        assertThat(table.getData()).filteredOn(row ->
+            "Example Court (415)".equals(row.get(DataType.COURT_LOCATION_NAME_AND_CODE_JP.getId())))
+            .singleElement().satisfies(row -> assertThat(row)
+                .containsEntry(DataType.TOTAL_REQUESTED.getId(), 30L)
+                .containsEntry(DataType.TOTAL_DEFERRED.getId(), 5L)
+                .containsEntry(DataType.TOTAL_SUMMONED.getId(), 30L)
+                .containsEntry(DataType.TOTAL_SUPPLIED.getId(), 25L)
+                .containsEntry("ratio_1", 1.0)
+                .containsEntry("ratio_2", 1.25));
+        assertThat(table.getData()).filteredOn(row ->
+            "Other Court (416)".equals(row.get(DataType.COURT_LOCATION_NAME_AND_CODE_JP.getId())))
+            .singleElement().satisfies(row -> assertThat(row)
+                .containsEntry("ratio_1", 0.0).containsEntry("ratio_2", 0.0));
+        assertThat(table.getHeadings()).extracting(AbstractReportResponse.TableData.Heading::getId)
+            .contains("ratio_1", "ratio_2");
+    }
+
+    private static LinkedHashMap<String, Object> row(String court, int requested, long deferred,
+                                                     long summoned, long supplied) {
+        LinkedHashMap<String, Object> row = new LinkedHashMap<>();
+        row.put(DataType.COURT_LOCATION_NAME_AND_CODE_JP.getId(), court);
+        row.put(DataType.TOTAL_REQUESTED.getId(), requested);
+        row.put(DataType.TOTAL_DEFERRED.getId(), deferred);
+        row.put(DataType.TOTAL_SUMMONED.getId(), summoned);
+        row.put(DataType.TOTAL_SUPPLIED.getId(), supplied);
+        return row;
     }
 }

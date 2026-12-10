@@ -32,6 +32,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
+@SuppressWarnings("PMD.TooManyMethods")
 class EmailDataServiceImplTest {
 
     private static final String JUROR_NUMBER = "555555561";
@@ -82,6 +83,57 @@ class EmailDataServiceImplTest {
 
         assertThat(result).isFalse();
         verifyNoInteractions(formAttributeRepository, bulkPrintDataRepository);
+    }
+
+
+    @ParameterizedTest
+    @MethodSource("directEmailTemplates")
+    @SuppressWarnings("PMD.CyclomaticComplexity")
+    void queuesTheFormAndTemplateAndRecordsTheEmailHistory(FormCode form,
+                                                            DigitalByDefaultEmailTemplate template,
+                                                            boolean welsh) {
+        JurorPool pool = createJurorPool(welsh);
+        when(formAttributeRepository.findById(form.getCode())).thenReturn(Optional.of(formAttribute(form)));
+        switch (form) {
+            case ENG_CONFIRMATION, BI_CONFIRMATION -> {
+                emailDataService.emailConfirmationLetter(pool);
+                verify(jurorHistoryService).createConfirmationLetterHistory(pool, "Confirmation Letter",
+                    CommunicationChannel.EMAIL);
+            }
+            case ENG_DEFERRAL, BI_DEFERRAL -> {
+                emailDataService.emailDeferralLetter(pool);
+                verify(jurorHistoryService).createDeferredLetterHistory(pool, CommunicationChannel.EMAIL);
+            }
+            case ENG_EXCUSALDENIED, BI_EXCUSALDENIED -> {
+                emailDataService.emailExcusalDeniedLetter(pool, "Refused excusal");
+                verify(jurorHistoryService).createNonExcusedLetterHistory(pool, "Refused excusal",
+                    CommunicationChannel.EMAIL);
+            }
+            case ENG_POSTPONE, BI_POSTPONE -> {
+                emailDataService.emailPostponementLetter(pool);
+                verify(jurorHistoryService).createPostponementLetterHistory(pool, "Postponed Letter",
+                    CommunicationChannel.EMAIL);
+            }
+            default -> throw new AssertionError("Unexpected direct email form " + form);
+        }
+        ArgumentCaptor<BulkPrintData> saved = ArgumentCaptor.forClass(BulkPrintData.class);
+        verify(bulkPrintDataRepository).save(saved.capture());
+        assertThat(saved.getValue().getJurorNo()).isEqualTo(JUROR_NUMBER);
+        assertThat(saved.getValue().getFormAttribute().getFormType()).isEqualTo(form.getCode());
+        assertThat(saved.getValue().getNotifyTemplateName()).isEqualTo(template.getTemplateName());
+        assertThat(saved.getValue().getEmailStatus()).isEqualTo(EmailStatus.PENDING);
+    }
+
+    private static Stream<Arguments> directEmailTemplates() {
+        return Stream.of(
+            Arguments.of(FormCode.ENG_CONFIRMATION, DigitalByDefaultEmailTemplate.CONFIRMATION_ENGLISH, false),
+            Arguments.of(FormCode.BI_CONFIRMATION, DigitalByDefaultEmailTemplate.CONFIRMATION_WELSH, true),
+            Arguments.of(FormCode.ENG_DEFERRAL, DigitalByDefaultEmailTemplate.DEFERRAL_GRANTED_ENGLISH, false),
+            Arguments.of(FormCode.BI_DEFERRAL, DigitalByDefaultEmailTemplate.DEFERRAL_GRANTED_WELSH, true),
+            Arguments.of(FormCode.ENG_EXCUSALDENIED, DigitalByDefaultEmailTemplate.EXCUSAL_DENIED_ENGLISH, false),
+            Arguments.of(FormCode.BI_EXCUSALDENIED, DigitalByDefaultEmailTemplate.EXCUSAL_DENIED_WELSH, true),
+            Arguments.of(FormCode.ENG_POSTPONE, DigitalByDefaultEmailTemplate.POSTPONEMENT_ENGLISH, false),
+            Arguments.of(FormCode.BI_POSTPONE, DigitalByDefaultEmailTemplate.POSTPONEMENT_WELSH, true));
     }
 
     private static Stream<Arguments> reissueEmailTemplateMappings() {

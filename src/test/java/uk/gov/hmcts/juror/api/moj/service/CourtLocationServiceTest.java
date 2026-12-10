@@ -29,6 +29,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -245,5 +246,20 @@ class CourtLocationServiceTest {
             "Expected getCourtRates to throw MojException.NotFound");
         assertThat(exception.getMessage()).isEqualTo("Court location not found");
         assertThat(exception.getCause()).isNull();
+    }
+
+    @Test
+    void acquiresAndReleasesTheVoterLockOnlyWhenItsStateChanges() {
+        CourtLocation court = buidCourtLocation("415", "415", "Example Court");
+        court.setVotersLock(0);
+        doReturn(Optional.of(court)).when(courtLocationRepository).findByLocCode("415");
+
+        assertThat(courtLocationService.getVotersLock("415")).isTrue();
+        assertThat(court.getVotersLock()).isEqualTo(1);
+        assertThat(courtLocationService.getVotersLock("415")).isFalse();
+        assertThat(courtLocationService.releaseVotersLock("415")).isTrue();
+        assertThat(court.getVotersLock()).isZero();
+        assertThat(courtLocationService.releaseVotersLock("415")).isFalse();
+        verify(courtLocationRepository, times(2)).save(court);
     }
 }
