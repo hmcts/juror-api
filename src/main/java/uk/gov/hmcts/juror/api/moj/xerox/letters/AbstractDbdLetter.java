@@ -8,7 +8,7 @@ import uk.gov.hmcts.juror.api.moj.domain.JurorPool;
 import uk.gov.hmcts.juror.api.moj.xerox.LetterBase;
 
 /**
- * Shared layout for the Digital by Default summons and response letters, which differ only by form code.
+ * Shared fields for the Digital by Default summons and response letters.
  *
  * <p>{@link LetterBase}'s constructor calls {@link #setup}, so it runs before any subclass field is
  * initialised. {@link #welshFormCode()} and {@link #englishFormCode()} must therefore return constants and

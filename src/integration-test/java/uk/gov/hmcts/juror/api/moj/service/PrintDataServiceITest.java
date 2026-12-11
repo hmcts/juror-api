@@ -36,7 +36,7 @@ class PrintDataServiceITest extends AbstractIntegrationTest {
         "ENG_DEFERRALDENIED", "BI_DEFERRALDENIED", "ENG_EXCUSALDENIED", "BI_EXCUSALDENIED",
         "ENG_EXCUSAL", "BI_EXCUSAL", "ENG_WITHDRAWAL", "BI_WITHDRAWAL"
     })
-    void queuesUnchangedLetterRecordWithCorrectFormCode(FormCode code) {
+    void queuesLetterRecordWithCorrectFormCodeAndLength(FormCode code) {
         boolean welsh = code.name().startsWith("BI_");
         String jurorNumber = welsh ? "555555562" : "555555561";
         String poolNumber = welsh ? "774241001" : "415241001";
@@ -55,7 +55,7 @@ class PrintDataServiceITest extends AbstractIntegrationTest {
             .replace("641500541", jurorNumber)
             .replace("415221201", poolNumber)
             .replace("457", welsh ? "774" : "415");
-        assertThat(letter.getDetailRec()).isEqualTo(expected);
+        assertThat(letter.getDetailRec()).isEqualTo(expected).hasSize(letter.getFormAttribute().getMaxRecLen());
         assertThat(jdbcTemplate.queryForObject(
             "SELECT detail_rec FROM juror_mod.bulk_print_data WHERE juror_no = ? AND extracted_flag = false",
             String.class, jurorNumber)).isEqualTo(expected);
