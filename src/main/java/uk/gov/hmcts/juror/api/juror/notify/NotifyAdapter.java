@@ -10,6 +10,8 @@ public interface NotifyAdapter {
      */
     EmailNotificationReceipt sendEmail(EmailNotification notification);
 
+    EmailNotificationReceipt sendSensitiveEmail(EmailNotification notification);
+
     EmailNotificationReceipt sendCommsEmail(EmailNotification notification);
 
     SmsNotificationReceipt sendCommsSms(SmsNotification notification);
