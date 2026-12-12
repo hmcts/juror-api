@@ -280,7 +280,7 @@ processResources.finalizedBy(copyDocs)
 
 
 wrapper {
-  gradleVersion = '8.14.3'
+  gradleVersion = '8.14.9'
 }
 
 sourceSets {
