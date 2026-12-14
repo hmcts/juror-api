@@ -86,7 +86,9 @@ public class ActivePoolsRepositoryImpl implements IActivePoolsRepository {
             .where(POOL_REQUEST.newRequest.eq('N'))
             .where(POOL_REQUEST.numberRequested.ne(0))
             .where(POOL_REQUEST.poolType.description.in(PoolRequestUtils.POOL_TYPES_DESC_LIST))
-            .groupBy(POOL_REQUEST, POOL_REQUEST.courtLocation.name);
+            .groupBy(POOL_REQUEST,
+                POOL_REQUEST.courtLocation.name,
+                POOL_REQUEST.poolType.description);
 
         if (StringUtils.isNotBlank(filterQuery.getLocCode())) {
             query.where(POOL_REQUEST.courtLocation.locCode.eq(filterQuery.getLocCode()));
@@ -126,7 +128,9 @@ public class ActivePoolsRepositoryImpl implements IActivePoolsRepository {
             .where(POOL_REQUEST.numberRequested.ne(0))
             .where(POOL_REQUEST.poolType.description.in(PoolRequestUtils.POOL_TYPES_DESC_LIST))
             .where(POOL_REQUEST.returnDate.loe(LocalDate.now().plusDays(35)))
-            .groupBy(POOL_REQUEST, POOL_REQUEST.courtLocation.name)
+            .groupBy(POOL_REQUEST,
+                POOL_REQUEST.courtLocation.name,
+                POOL_REQUEST.poolType.description)
             .having(POOL_REQUEST.numberRequested.gt(CONFIRMED_FROM_BUREAU));
 
         if (StringUtils.isNotBlank(filterQuery.getLocCode())) {
