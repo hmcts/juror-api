@@ -65,7 +65,8 @@ import static org.springframework.http.HttpStatus.OK;
     "PMD.ExcessivePublicCount",
     "PMD.TooManyMethods",
     "PMD.ExcessiveImports",
-    "PMD.CouplingBetweenObjects"
+    "PMD.CouplingBetweenObjects",
+    "PMD.CyclomaticComplexity"
 })
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 public class RequestPoolControllerITest extends AbstractIntegrationTest {
