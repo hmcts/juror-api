@@ -18,6 +18,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
 import org.springframework.http.RequestEntity;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.context.TestPropertySource;
@@ -554,8 +555,10 @@ class ErAdministrationControllerITest extends AbstractIntegrationTest {
         @Nested
         class BatchCreation {
 
-            @Test
-            void createsValidUsersAndReportsFailuresInInputOrder() {
+            @ParameterizedTest
+            @ValueSource(strings = {MediaType.APPLICATION_JSON_VALUE, "application/vnd.api+json"})
+            void createsValidUsersAndReportsFailuresInInputOrder(String contentType) {
+                httpHeaders.setContentType(MediaType.parseMediaType(contentType));
                 String unlistedEmail = "test_user@example.invalid";
                 String existingEmail = "test_user1@localauthority1.council.uk";
                 String repeatedEmail = "TEST_NEW_USER@EXAMPLE.GOV.UK";
@@ -915,8 +918,10 @@ class ErAdministrationControllerITest extends AbstractIntegrationTest {
             verifyNoInteractions(entraInvitationClient);
         }
 
-        @Test
-        void continuesDeletingAfterAnEntraFailureAndMissingMembership() {
+        @ParameterizedTest
+        @ValueSource(strings = {MediaType.APPLICATION_JSON_VALUE, "application/vnd.api+json"})
+        void continuesDeletingAfterAnEntraFailureAndMissingMembership(String contentType) {
+            httpHeaders.setContentType(MediaType.parseMediaType(contentType));
             doThrow(new MojException.RemoteGatewayException("Unable to delete Entra user", null))
                 .when(entraInvitationClient).deleteUser(SINGLE_MEMBERSHIP_OBJECT_ID);
 

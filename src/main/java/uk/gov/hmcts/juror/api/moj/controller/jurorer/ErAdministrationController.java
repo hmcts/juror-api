@@ -42,7 +42,7 @@ public class ErAdministrationController {
     private final LaUserBatchService laUserBatchService;
 
     @IsBureauUser
-    @PostMapping(path = "/local-authorities/{laCode}/users", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @PostMapping(path = "/local-authorities/{laCode}/users")
     @Operation(summary = "Create or associate ER Portal users for a Local Authority")
     public ResponseEntity<List<LaUserBatchResultDto>> createLaUser(
         @PathVariable("laCode") @Pattern(regexp = ValidationConstants.LA_CODE) String laCode,
@@ -55,8 +55,7 @@ public class ErAdministrationController {
     }
 
     @IsBureauUser
-    @PostMapping(path = "/local-authorities/{laCode}/users/resend-invitation",
-        consumes = MediaType.APPLICATION_JSON_VALUE)
+    @PostMapping(path = "/local-authorities/{laCode}/users/resend-invitation")
     @Operation(summary = "Resend an existing ER Portal invitation email via GOV.UK Notify")
     public ResponseEntity<Void> resendLaUserInvitation(
         @PathVariable("laCode") @Pattern(regexp = ValidationConstants.LA_CODE) String laCode,
@@ -72,7 +71,7 @@ public class ErAdministrationController {
     }
 
     @IsBureauUser
-    @DeleteMapping(path = "/local-authorities/{laCode}/users", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @DeleteMapping(path = "/local-authorities/{laCode}/users")
     @Operation(summary = "Delete ER Portal user memberships from a Local Authority")
     public ResponseEntity<List<LaUserBatchResultDto>> deleteLaUser(
         @PathVariable("laCode") @Pattern(regexp = ValidationConstants.LA_CODE) String laCode,
