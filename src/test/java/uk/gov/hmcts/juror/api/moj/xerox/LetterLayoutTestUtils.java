@@ -41,7 +41,11 @@ public final class LetterLayoutTestUtils {
             + (sparse ? "" : field("JUROR_ADDRESS_5", 35))
             + field("SY2 6LU", 10)
             + " ".repeat((dbd ? 0 : 35) + (sparse ? 70 : 0));
-        return dbd ? dbdRecord(welsh, sparse, jurorAddress) : decisionRecord(code, welsh, sparse, jurorAddress);
+        return switch (code) {
+            case ENG_DBD_RESPONSE, BI_DBD_RESPONSE -> dbdRecord(welsh, sparse, jurorAddress) + "641500541";
+            case ENG_DBD_SUMMONS, BI_DBD_SUMMONS -> dbdRecord(welsh, sparse, jurorAddress);
+            default -> decisionRecord(code, welsh, sparse, jurorAddress);
+        };
     }
 
     private static String dbdRecord(boolean welsh, boolean sparse, String jurorAddress) {
