@@ -3,6 +3,8 @@ package uk.gov.hmcts.juror.api.jurorer.domain;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.IdClass;
 import jakarta.persistence.JoinColumn;
@@ -48,6 +50,11 @@ public class LaUser implements Serializable {
     @Column(name = "object_id", length = 36)
     @Size(max = 36)
     private String objectId;
+
+    @Builder.Default
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 18)
+    private LaUserStatus status = LaUserStatus.UNKNOWN;
 
     @JsonProperty("last_logged_in")
     private LocalDateTime lastLoggedIn;

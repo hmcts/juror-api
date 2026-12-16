@@ -17,13 +17,13 @@ INSERT INTO juror_er.local_authority (la_code,la_name,is_active,upload_status,no
 	  (current_timestamp AT TIME ZONE 'UTC') - interval '1 days'),
 	 ('007','Bradford',true,'NOT_UPLOADED',NULL,NULL,NULL,NULL,NULL,NULL);
 
-INSERT INTO juror_er.user (username,la_code,active,last_logged_in) VALUES
+INSERT INTO juror_er.user (username,la_code,active,last_logged_in,status) VALUES
 	 ('test_user1@localauthority1.council.uk','001',true,
-	  (current_timestamp AT TIME ZONE 'UTC') - interval '1 day'),
-	 ('test_user2@localauthority1.council.uk','001',true,NULL),
-	 ('test_user1@localauthority2.council.uk','002',true,NULL),
-	 ('test_user2@localauthority2.council.uk','002',true,NULL),
-	 ('test_user1@localauthority4.council.uk','004',false,NULL);
+	  (current_timestamp AT TIME ZONE 'UTC') - interval '1 day','ACCEPTED'),
+	 ('test_user2@localauthority1.council.uk','001',true,NULL,'PENDING_ACCEPTANCE'),
+	 ('test_user1@localauthority2.council.uk','002',true,NULL,'UNKNOWN'),
+	 ('test_user2@localauthority2.council.uk','002',true,NULL,'UNKNOWN'),
+	 ('test_user1@localauthority4.council.uk','004',false,NULL,'UNKNOWN');
 
 INSERT INTO juror_er.file_uploads (la_code,la_username,filename,file_format,file_size_bytes,other_information,upload_date) VALUES
 	 ('002','test_user1@localauthority2.council.uk','002_er_data2.csv','CSV',11000000,'this is the third file to be uploaded',current_date - interval '2 days'),

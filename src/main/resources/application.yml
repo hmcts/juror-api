@@ -18,6 +18,12 @@ jwt:
     public: ${JWT_SECRET_PUBLIC:}
     bureau: ${JWT_SECRET_BUREAU:}
     er-portal: ${JWT_SECRET_ER_PORTAL:}
+entra:
+  invitation:
+    client-id: ${secrets.juror.azure-app-id:${AZURE_APP_ID:}}
+    tenant-id: ${secrets.juror.azure-tenant-id:${AZURE_TENANT_ID:}}
+    client-secret: ${secrets.juror.azure-client-secret:${AZURE_CLIENT_SECRET:}}
+    redirect-url: ${ENTRA_INVITE_REDIRECT_URL:}
 notify:
   disabled: true
   proxy:
