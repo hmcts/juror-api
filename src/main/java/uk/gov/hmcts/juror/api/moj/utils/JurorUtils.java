@@ -137,8 +137,7 @@ public final class JurorUtils {
     @SuppressWarnings("PMD.AvoidUncheckedExceptionsInSignatures")
     public static int getJurorAgeAtHearingDate(final LocalDate dateOfBirth,
                                                final LocalDate serviceStartDate) throws IllegalArgumentException {
-        log.debug("Calculate Juror age using date of birth {} and service start date {}", dateOfBirth,
-            serviceStartDate);
+        log.debug("Calculating juror age at service start date");
         if (dateOfBirth == null || serviceStartDate == null) {
             log.warn("Cannot compare null dates!");
             throw new IllegalArgumentException("Birth Date and Hearing Date cannot be null");
