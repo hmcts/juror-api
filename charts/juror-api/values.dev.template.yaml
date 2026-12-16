@@ -8,12 +8,12 @@ java:
   keyVaults:
     juror:
       secrets:
-        - name: azure-app-id
-          alias: secrets.juror.azure-app-id
-        - name: azure-tenant-id
-          alias: secrets.juror.azure-tenant-id
-        - name: azure-client-secret
-          alias: secrets.juror.azure-client-secret
+        - name: er-portal-azure-app-id
+          alias: ER_AZURE_APP_ID
+        - name: er-portal-azure-tenant-id
+          alias: ER_AZURE_TENANT_ID
+        - name: er-portal-azure-client-secret
+          alias: ER_AZURE_CLIENT_SECRET
         - name: AppInsightsInstrumentationKey
           alias: azure.application-insights.instrumentation-key
         - name: app-insights-connection-string
