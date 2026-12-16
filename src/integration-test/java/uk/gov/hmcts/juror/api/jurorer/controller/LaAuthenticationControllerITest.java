@@ -19,6 +19,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.RequestEntity;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 import uk.gov.hmcts.juror.api.AbstractControllerIntegrationTest;
@@ -42,6 +44,7 @@ import static org.springframework.http.HttpMethod.POST;
 
 @ExtendWith(SpringExtension.class)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@TestPropertySource(properties = {"auth.dev-login.enabled=true", "deployment.environment=prod"})
 @DisplayName("Controller: " + LaAuthenticationControllerITest.BASE_URL)
 @Sql({"/db/jurorer/teardownUsers.sql", "/db/jurorer/createUsers.sql"})
 @RequiredArgsConstructor(onConstructor_ = @Autowired)
@@ -65,8 +68,19 @@ public class LaAuthenticationControllerITest extends AbstractIntegrationTest {
     }
 
 
+    @Test
+    void devLoginIsUnavailableInProduction() {
+        RequestEntity<LaDevLoginDto> request = RequestEntity.post(BASE_URL + "/dev-login")
+            .header(HttpHeaders.AUTHORIZATION, createHmacJwt())
+            .contentType(MediaType.APPLICATION_JSON)
+            .body(new LaDevLoginDto("test_user1@localauthority1.council.uk"));
+
+        assertThat(template.exchange(request, Void.class).getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+    }
+
     @Nested
     @DisplayName("POST dev login")
+    @TestPropertySource(properties = "deployment.environment=test")
     class DevLogin extends AbstractControllerIntegrationTest<LaDevLoginDto, LaObjectIdDto> {
 
         protected DevLogin() {

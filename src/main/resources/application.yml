@@ -45,6 +45,11 @@ smartsurvey:
     host: ${PROXY_HOST:}
     port: ${PROXY_PORT:}
     type: HTTP     # type is one of DIRECT, HTTP, SOCKS
+auth:
+  dev-login:
+    enabled: ${DEV_LOGIN_ENABLED:false}
+deployment:
+  environment: ${DEPLOYMENT_ENVIRONMENT:unknown}
 feature-flags:
   flags:
     digital-by-default: ${DIGITAL_BY_DEFAULT:false}
