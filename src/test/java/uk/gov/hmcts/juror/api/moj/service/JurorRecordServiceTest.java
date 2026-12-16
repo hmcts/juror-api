@@ -4108,7 +4108,67 @@ class JurorRecordServiceTest {
                                      .build());
             }
 
+            @Test
+            void negativeCourtUserDoesNotOwnJurorWithoutActivePoolInclude() {
+                TestUtils.mockCourtUser("415");
+                JurorPool otherCourtPool = mock(JurorPool.class);
+                when(otherCourtPool.getOwner()).thenReturn("416");
+                when(jurorPoolRepository.findByJurorJurorNumberAndIsActive(TestConstants.VALID_JUROR_NUMBER, true))
+                    .thenReturn(List.of(otherCourtPool));
+                jurorRecordService = spy(jurorRecordService);
+
+                FilterableJurorDetailsRequestDto request = FilterableJurorDetailsRequestDto.builder()
+                    .jurorNumber(TestConstants.VALID_JUROR_NUMBER)
+                    .include(List.of(
+                        FilterableJurorDetailsRequestDto.IncludeType.PAYMENT_DETAILS,
+                        FilterableJurorDetailsRequestDto.IncludeType.NAME_DETAILS,
+                        FilterableJurorDetailsRequestDto.IncludeType.ADDRESS_DETAILS))
+                    .build();
+
+                assertThrows(MojException.Forbidden.class, () -> jurorRecordService.getJurorDetails(request));
+                verify(jurorRecordService, never()).getJuror(any(), any());
+            }
+
+            @Test
+            void negativeCourtUserDoesNotOwnJurorWithJurorVersion() {
+                TestUtils.mockCourtUser("415");
+                JurorPool otherCourtPool = mock(JurorPool.class);
+                when(otherCourtPool.getOwner()).thenReturn("416");
+                when(jurorPoolRepository.findByJurorJurorNumberAndIsActive(TestConstants.VALID_JUROR_NUMBER, true))
+                    .thenReturn(List.of(otherCourtPool));
+                jurorRecordService = spy(jurorRecordService);
+
+                FilterableJurorDetailsRequestDto request = FilterableJurorDetailsRequestDto.builder()
+                    .jurorNumber(TestConstants.VALID_JUROR_NUMBER)
+                    .jurorVersion(2L)
+                    .include(List.of(FilterableJurorDetailsRequestDto.IncludeType.PAYMENT_DETAILS))
+                    .build();
+
+                assertThrows(MojException.Forbidden.class, () -> jurorRecordService.getJurorDetails(request));
+                verify(jurorRecordService, never()).getJuror(any(), any());
+            }
+
+            @Test
+            void positiveCourtUserOwnsActivePool() {
+                TestUtils.mockCourtUser("415");
+                JurorPool ownedPool = mock(JurorPool.class);
+                when(ownedPool.getOwner()).thenReturn("415");
+                when(jurorPoolRepository.findByJurorJurorNumberAndIsActive(TestConstants.VALID_JUROR_NUMBER, true))
+                    .thenReturn(List.of(ownedPool));
+
+                assertDetailsForRequest(FilterableJurorDetailsRequestDto.builder()
+                                     .jurorNumber(TestConstants.VALID_JUROR_NUMBER)
+                                     .include(List.of(FilterableJurorDetailsRequestDto.IncludeType.NAME_DETAILS))
+                                     .build());
+            }
+
             private void assertAndTrigger(FilterableJurorDetailsRequestDto request) {
+                TestUtils.mockBureauUser();
+                assertDetailsForRequest(request);
+                verifyNoInteractions(jurorPoolRepository);
+            }
+
+            private void assertDetailsForRequest(FilterableJurorDetailsRequestDto request) {
                 Juror juror = mock(Juror.class);
                 PaymentDetails paymentDetails = mock(PaymentDetails.class);
                 paymentDetailsMockedStatic = mockStatic(PaymentDetails.class);

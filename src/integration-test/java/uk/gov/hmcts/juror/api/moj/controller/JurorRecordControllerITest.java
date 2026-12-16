@@ -4915,7 +4915,7 @@ class JurorRecordControllerITest extends AbstractIntegrationTest {
                 FilterableJurorDetailsRequestDto request =
                     createDto("023456789", null, FilterableJurorDetailsRequestDto.IncludeType.NAME_DETAILS);
                 assertNotFound(triggerInvalid(request), URL,
-                               "Juror not found: JurorNumber: 023456789 Revision: null");
+                               "Unable to find any Juror Pool associations for juror number 023456789");
             }
 
             @Test

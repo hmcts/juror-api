@@ -429,6 +429,12 @@ public class JurorRecordServiceImpl implements JurorRecordService {
             jurorPool = JurorPoolUtils.getActiveJurorPoolForUser(jurorPoolRepository, request.getJurorNumber());
             juror = jurorPool.getJuror();
         } else {
+            // Access is enforced regardless of include types or juror_version.
+            // Bureau can read any juror; court users must own at least one active pool for this juror.
+            final String owner = SecurityUtil.getActiveOwner();
+            if (!SecurityUtil.BUREAU_OWNER.equals(owner)) {
+                checkReadAccessForCurrentUser(jurorPoolRepository, request.getJurorNumber(), owner);
+            }
             jurorPool = null;
             juror = getJuror(request.getJurorNumber(), request.getJurorVersion());
         }
