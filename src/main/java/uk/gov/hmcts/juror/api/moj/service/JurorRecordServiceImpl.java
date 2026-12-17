@@ -788,6 +788,12 @@ public class JurorRecordServiceImpl implements JurorRecordService {
 
         PendingJuror pendingJuror = RepositoryUtils.retrieveFromDatabase(jurorNumber, pendingJurorRepository);
 
+        PoolRequest poolRequest =
+            RepositoryUtils.retrieveFromDatabase(pendingJuror.getPoolNumber(), poolRequestRepository);
+        if (!SecurityUtil.getActiveOwner().equals(poolRequest.getOwner())) {
+            throw new MojException.Forbidden("Current user does not have access to this pending juror", null);
+        }
+
         validateStatusOfPendingJuror(pendingJuror);
 
         // check if we need to add any notes from SJO user
@@ -805,7 +811,7 @@ public class JurorRecordServiceImpl implements JurorRecordService {
                 .orElseThrow(() -> new MojException.NotFound(PENDING_JUROR_STATUS_NOT_FOUND, null));
             updatePendingJuror(pendingJuror, pendingJurorStatus);
             //create juror record from pending juror record and associated pool
-            createApprovedJurorRecord(pendingJuror);
+            createApprovedJurorRecord(pendingJuror, poolRequest);
 
         } else {
             pendingJurorStatus = pendingJurorStatusRepository.findById(PendingJurorStatusEnum.REJECTED.getCode())
@@ -956,7 +962,7 @@ public class JurorRecordServiceImpl implements JurorRecordService {
         }
     }
 
-    private void createApprovedJurorRecord(PendingJuror pendingJuror) {
+    private void createApprovedJurorRecord(PendingJuror pendingJuror, PoolRequest poolRequest) {
         //create juror record
         Juror juror = Juror.builder()
             .jurorNumber(pendingJuror.getJurorNumber())
@@ -982,8 +988,6 @@ public class JurorRecordServiceImpl implements JurorRecordService {
 
         log.info("Juror record created for juror {}", pendingJuror.getJurorNumber());
 
-        PoolRequest poolRequest =
-            RepositoryUtils.retrieveFromDatabase(pendingJuror.getPoolNumber(), poolRequestRepository);
         JurorPool jurorPool = JurorPool.builder()
             .pool(poolRequest)
             .juror(juror)
