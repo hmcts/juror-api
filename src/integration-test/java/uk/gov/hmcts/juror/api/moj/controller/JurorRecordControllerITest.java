@@ -4271,8 +4271,22 @@ class JurorRecordControllerITest extends AbstractIntegrationTest {
         }
 
         @Test
-        void positiveTypical() {
+        void negativeOtherCourt() {
             setAuthorization("COURT_USER", "414", UserType.COURT);
+            JurorNumberAndPoolNumberDto dto = createDto(JUROR_NUMBER, POOL_NUMBER);
+            ResponseEntity<String> response = restTemplate.exchange(
+                new RequestEntity<>(dto, httpHeaders, HttpMethod.PATCH, URI.create(URL)), String.class);
+
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+            JurorPool jurorPool =
+                jurorPoolRepository.findByJurorJurorNumberAndPoolPoolNumber(JUROR_NUMBER, POOL_NUMBER);
+            assertThat(jurorPool.getStatus().getStatus()).isEqualTo(IJurorStatus.RESPONDED);
+            assertThat(jurorHistoryRepository.findByJurorNumberOrderById(JUROR_NUMBER)).isEmpty();
+        }
+
+        @Test
+        void positiveTypical() {
+            setAuthorization("COURT_USER", "415", UserType.COURT);
             JurorNumberAndPoolNumberDto dto = createDto(JUROR_NUMBER, POOL_NUMBER);
             ResponseEntity<Void> response =
                 restTemplate.exchange(

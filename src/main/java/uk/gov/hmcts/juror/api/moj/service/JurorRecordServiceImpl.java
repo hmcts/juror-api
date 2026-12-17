@@ -1526,6 +1526,10 @@ public class JurorRecordServiceImpl implements JurorRecordService {
     @Override
     public void updateJurorToFailedToAttend(final String jurorNumber, final String poolNumber) {
         JurorPool jurorPool = getJurorPool(jurorNumber, poolNumber);
+        if (!SecurityUtil.getActiveOwner().equals(jurorPool.getOwner())) {
+            throw new MojException.Forbidden("Current user does not have access to this juror pool record", null);
+        }
+
 
         if (jurorPool.getStatus().getStatus() != IJurorStatus.RESPONDED) {
             throw new MojException.BusinessRuleViolation(
