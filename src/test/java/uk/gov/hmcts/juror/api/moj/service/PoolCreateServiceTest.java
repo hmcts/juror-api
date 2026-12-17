@@ -46,6 +46,7 @@ import uk.gov.hmcts.juror.api.moj.domain.SortMethod;
 import uk.gov.hmcts.juror.api.moj.domain.Voters;
 import uk.gov.hmcts.juror.api.moj.enumeration.HistoryCodeMod;
 import uk.gov.hmcts.juror.api.moj.enumeration.ReplyMethod;
+import uk.gov.hmcts.juror.api.moj.exception.MojException;
 import uk.gov.hmcts.juror.api.moj.exception.PoolCreateException;
 import uk.gov.hmcts.juror.api.moj.repository.CoronerPoolDetailRepository;
 import uk.gov.hmcts.juror.api.moj.repository.CoronerPoolRepository;
@@ -135,6 +136,7 @@ class PoolCreateServiceTest {
         if (mockStaticPaginationUtil != null) {
             mockStaticPaginationUtil.close();
         }
+        TestUtils.afterAll();
     }
 
     @Test
@@ -416,6 +418,7 @@ class PoolCreateServiceTest {
 
     @Test
     void testCreateNilPoolHappy() {
+        TestUtils.mockCourtUser("415");
 
         String owner = "415";
         CourtLocation courtLocation = createValidPoolRequest("415220110").getCourtLocation();
@@ -468,6 +471,49 @@ class PoolCreateServiceTest {
     }
 
     @Test
+    void testCreateNilPoolOtherCourtForbidden() {
+        TestUtils.mockCourtUser("416");
+        CourtLocation court = createValidPoolRequest("415220110").getCourtLocation();
+        NilPoolRequestDto request = createValidNilPoolRequestDto();
+        Mockito.when(courtLocationService.getCourtLocation(Mockito.any())).thenReturn(court);
+
+        assertThatExceptionOfType(MojException.Forbidden.class)
+            .isThrownBy(() -> poolCreateService.createNilPool("416", request));
+
+        Mockito.verifyNoInteractions(poolRequestRepository, poolTypeRepository, poolHistoryRepository);
+    }
+
+    @Test
+    void testCreateNilPoolOtherCourtByNameForbidden() {
+        TestUtils.mockCourtUser("416");
+        CourtLocation court = createValidPoolRequest("415220110").getCourtLocation();
+        NilPoolRequestDto request = createValidNilPoolRequestDto();
+        request.setLocationCode(null);
+        Mockito.when(courtLocationService.getCourtLocationByName(Mockito.any())).thenReturn(court);
+
+        assertThatExceptionOfType(MojException.Forbidden.class)
+            .isThrownBy(() -> poolCreateService.createNilPool("416", request));
+
+        Mockito.verifyNoInteractions(poolRequestRepository, poolTypeRepository, poolHistoryRepository);
+    }
+
+    @Test
+    void testCreateNilPoolBureauAnyCourt() {
+        TestUtils.mockBureauUser();
+        CourtLocation court = createValidPoolRequest("415220110").getCourtLocation();
+        NilPoolRequestDto request = createValidNilPoolRequestDto();
+        Mockito.when(courtLocationService.getCourtLocation(Mockito.any())).thenReturn(court);
+
+        poolCreateService.createNilPool("400", request);
+
+        ArgumentCaptor<PoolRequest> saved = ArgumentCaptor.forClass(PoolRequest.class);
+        Mockito.verify(poolRequestRepository).save(saved.capture());
+        assertThat(saved.getValue().getCourtLocation().getLocCode()).isEqualTo("415");
+        assertThat(saved.getValue().getOwner()).isEqualTo("400");
+        assertThat(saved.getValue().isNilPool()).isTrue();
+    }
+
+    @Test
     void testConvertNilPoolHappy() {
         String bureauOwner = "400";
         NilPoolRequestDto nilPoolRequestDto = createValidNilPoolRequestDto();
@@ -482,6 +528,7 @@ class PoolCreateServiceTest {
         Mockito.when(courtLocationService.getCourtLocation(Mockito.any())).thenReturn(courtLocation);
 
         String courtOwner = "415";
+        TestUtils.mockCourtUser(courtOwner);
         poolCreateService.createNilPool(courtOwner, nilPoolRequestDto);
 
         BureauJwtPayload payload = buildPayload(bureauOwner);

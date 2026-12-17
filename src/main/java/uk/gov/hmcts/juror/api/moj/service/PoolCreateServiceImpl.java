@@ -779,6 +779,11 @@ public class PoolCreateServiceImpl implements PoolCreateService {
             throw new PoolCreateException.UnableToCreatePool();
         }
 
+        if (!JurorDigitalApplication.JUROR_OWNER.equals(owner)
+            && !SecurityUtil.getCourts().contains(courtLocation.getLocCode())) {
+            throw new MojException.Forbidden("User does not have access to this court location", null);
+        }
+
         final String poolNumber = nilPoolRequestDto.getPoolNumber();
         final LocalDate attendanceDate = nilPoolRequestDto.getAttendanceDate();
         final LocalTime attendanceTime = nilPoolRequestDto.getAttendanceTime();

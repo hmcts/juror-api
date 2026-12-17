@@ -46,6 +46,8 @@ import uk.gov.hmcts.juror.api.moj.repository.CoronerPoolDetailRepository;
 import uk.gov.hmcts.juror.api.moj.repository.CoronerPoolRepository;
 import uk.gov.hmcts.juror.api.moj.repository.JurorPoolRepository;
 import uk.gov.hmcts.juror.api.moj.repository.JurorRepository;
+import uk.gov.hmcts.juror.api.moj.repository.PoolHistoryRepository;
+import uk.gov.hmcts.juror.api.moj.repository.PoolRequestRepository;
 
 import java.net.URI;
 import java.time.LocalDate;
@@ -84,6 +86,11 @@ public class CreatePoolControllerITest extends AbstractIntegrationTest {
     private CoronerPoolRepository coronerPoolRepository;
     @Autowired
     private CoronerPoolDetailRepository coronerPoolDetailRepository;
+
+    @Autowired
+    private PoolRequestRepository poolRequestRepository;
+    @Autowired
+    private PoolHistoryRepository poolHistoryRepository;
 
     private HttpHeaders httpHeaders;
     @Autowired
@@ -1660,6 +1667,21 @@ public class CreatePoolControllerITest extends AbstractIntegrationTest {
             .as("Expect the HTTP POST request to be successful")
             .isEqualTo(HttpStatus.CREATED);
 
+    }
+
+    @Test
+    public void test_createNilPool_CourtUserOtherCourtForbidden() {
+        NilPoolRequestDto request = setUpNilPoolCreateRequestDto();
+        httpHeaders.set(HttpHeaders.AUTHORIZATION, initCourtsJwt("415", Collections.singletonList("415")));
+        final long originalCount = poolRequestRepository.count();
+        final long originalHistoryCount = poolHistoryRepository.count();
+
+        ResponseEntity<String> response = template.exchange(new RequestEntity<>(request, httpHeaders,
+            HttpMethod.POST, URI.create("/api/v1/moj/pool-create/nil-pool-create")), String.class);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(poolRequestRepository.count()).isEqualTo(originalCount);
+        assertThat(poolHistoryRepository.count()).isEqualTo(originalHistoryCount);
     }
 
     private NilPoolRequestDto setUpNilPoolCreateRequestDto() {
