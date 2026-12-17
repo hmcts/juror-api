@@ -707,10 +707,7 @@ public class JurorAppearanceServiceImpl implements JurorAppearanceService {
         final String owner = SecurityUtil.getActiveOwner();
         final String locCode = request.getCommonData().getLocationCode();
 
-        CourtLocation courtLocation =
-            courtLocationRepository.findByLocCode(locCode)
-                .orElseThrow(() -> new MojException.NotFound("Court location not found", null));
-        validateCourtLocationOwner(courtLocation, owner);
+        CourtLocation courtLocation = validateCourtLocationOwner(locCode, owner);
 
         // see if there is an attendance record for the date to get the audit number
         String trialNumber = request.getTrialNumber();
@@ -1494,11 +1491,14 @@ public class JurorAppearanceServiceImpl implements JurorAppearanceService {
         return new UnconfirmedJurorResponseDto(unconfirmedJurorDataList);
     }
 
-    private static void validateCourtLocationOwner(CourtLocation courtLocation, String owner) {
+    private CourtLocation validateCourtLocationOwner(String locCode, String owner) {
+        CourtLocation courtLocation = courtLocationRepository.findByLocCode(locCode)
+            .orElseThrow(() -> new MojException.NotFound("Court location not found", null));
         if (!owner.equals(courtLocation.getOwner())) {
             throw new MojException.Forbidden("Cannot access court details for this location "
                 + courtLocation.getLocCode(), null);
         }
+        return courtLocation;
     }
 
     @Override
@@ -1511,12 +1511,7 @@ public class JurorAppearanceServiceImpl implements JurorAppearanceService {
         final String locCode = request.getLocationCode();
         final String jurorNumber = request.getJurorNumber();
 
-
-
-        CourtLocation courtLocation =
-            courtLocationRepository.findByLocCode(locCode)
-                .orElseThrow(() -> new MojException.NotFound("Court location not found", null));
-        validateCourtLocationOwner(courtLocation, owner);
+        CourtLocation courtLocation = validateCourtLocationOwner(locCode, owner);
 
         // validate the juror record exists and user has ownership of the record
         validateJuror(owner, jurorNumber);
