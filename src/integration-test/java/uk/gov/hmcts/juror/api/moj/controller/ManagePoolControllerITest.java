@@ -462,6 +462,27 @@ public class ManagePoolControllerITest extends AbstractIntegrationTest {
 
     @Test
     @Sql({"/db/mod/truncate.sql", "/db/ManagePoolController_deletePoolRequest.sql"})
+    public void testCourtCannotDeleteBureauInactivePool() throws Exception {
+        initHeaders(Role.MANAGER);
+        httpHeaders.set(HttpHeaders.AUTHORIZATION, initCourtsJwt("415", List.of("415")));
+        final String poolNumber = "415220110";
+        PoolRequest pool = poolRequestRepository.findByPoolNumber(poolNumber).orElseThrow();
+        pool.setNewRequest('Y');
+        poolRequestRepository.saveAndFlush(pool);
+        final long historyCount = poolHistoryRepository.count();
+        final int inactiveCount = jurorPoolRepository.findByPoolPoolNumberAndIsActive(poolNumber, false).size();
+
+        ResponseEntity<String> response = restTemplate.exchange(new RequestEntity<>(httpHeaders, HttpMethod.DELETE,
+            URI.create("/api/v1/moj/manage-pool/delete?poolNumber=" + poolNumber)), String.class);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(poolRequestRepository.findByPoolNumber(poolNumber)).isPresent();
+        assertThat(jurorPoolRepository.findByPoolPoolNumberAndIsActive(poolNumber, false)).hasSize(inactiveCount);
+        assertThat(poolHistoryRepository.count()).isEqualTo(historyCount);
+    }
+
+    @Test
+    @Sql({"/db/mod/truncate.sql", "/db/ManagePoolController_deletePoolRequest.sql"})
     public void testDeletePool() throws Exception {
         initHeaders(Role.MANAGER);
         String poolNumber = "415220110";
