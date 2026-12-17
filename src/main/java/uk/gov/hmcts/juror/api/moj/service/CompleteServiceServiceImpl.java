@@ -16,6 +16,7 @@ import uk.gov.hmcts.juror.api.moj.repository.JurorPoolRepository;
 import uk.gov.hmcts.juror.api.moj.repository.JurorRepository;
 import uk.gov.hmcts.juror.api.moj.repository.JurorStatusRepository;
 import uk.gov.hmcts.juror.api.moj.utils.RepositoryUtils;
+import uk.gov.hmcts.juror.api.moj.utils.SecurityUtil;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -23,6 +24,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+@SuppressWarnings("PMD.TooManyMethods") // Shared ownership guard covers all identifier-based entry points.
 @Service
 @RequiredArgsConstructor(onConstructor_ = {@Autowired})
 public class CompleteServiceServiceImpl implements CompleteServiceService {
@@ -42,6 +44,7 @@ public class CompleteServiceServiceImpl implements CompleteServiceService {
         if (jurorPool == null) {
             throw new MojException.NotFound("No complete juror pool found for Juror number " + jurorNumber, null);
         }
+        checkOwnership(jurorPool);
         jurorPool.setStatus(RepositoryUtils.retrieveFromDatabase(IJurorStatus.RESPONDED, jurorStatusRepository));
         Juror juror = jurorPool.getJuror();
         juror.setCompletionDate(null);
@@ -115,6 +118,7 @@ public class CompleteServiceServiceImpl implements CompleteServiceService {
         if (jurorPool == null) {
             throw new MojException.NotFound("Juror number " + jurorNumber + " not found in database", null);
         }
+        checkOwnership(jurorPool);
 
         jurorPool.setStatus(RepositoryUtils.retrieveFromDatabase(IJurorStatus.COMPLETED, jurorStatusRepository));
         jurorPool.setNextDate(null);
@@ -165,7 +169,14 @@ public class CompleteServiceServiceImpl implements CompleteServiceService {
         if (jurorPool == null) {
             throw new MojException.NotFound("Juror number " + jurorNumber + " not found in pool " + poolNumber, null);
         }
+        checkOwnership(jurorPool);
         return jurorPool;
+    }
+
+    private void checkOwnership(JurorPool jurorPool) {
+        if (!SecurityUtil.getActiveOwner().equals(jurorPool.getOwner())) {
+            throw new MojException.Forbidden("Current user does not have access to this juror pool record", null);
+        }
     }
 
     private boolean isJurorValidForCompletion(JurorPool jurorPool) {

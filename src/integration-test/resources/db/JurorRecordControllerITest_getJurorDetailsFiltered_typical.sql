@@ -44,4 +44,6 @@ INSERT INTO juror_mod.pool
 VALUES ('415220502', '415', '2022-05-03', 5, 5, 'CRO', '415', 'N');
 
 INSERT INTO juror_mod.juror_pool (owner, juror_number, pool_number, is_active, next_date, status)
-VALUES ('415', '123456789', '415220502', true, '2022-05-03', 2);
+VALUES ('415', '123456789', '415220502', true, '2022-05-03', 2),
+       ('415', '223456789', '415220502', true, '2022-05-03', 2),
+       ('415', '323456789', '415220502', true, '2022-05-03', 2);

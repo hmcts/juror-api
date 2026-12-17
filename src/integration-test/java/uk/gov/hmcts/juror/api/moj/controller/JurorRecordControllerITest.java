@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.TestRestTemplate;
@@ -463,6 +464,27 @@ class JurorRecordControllerITest extends AbstractIntegrationTest {
 
     }
 
+
+    @ParameterizedTest
+    @EnumSource(ApprovalDecision.class)
+    @Sql({"/db/mod/truncate.sql", "/db/JurorRecordController_createJurorRecordProcess.sql"})
+    void processPendingJurorRecordOtherCourtSeniorJuryOfficer(ApprovalDecision decision) throws Exception {
+        ProcessPendingJurorRequestDto requestDto = createProcessPendingJurorRequestDto(decision);
+        httpHeaders.set(HttpHeaders.AUTHORIZATION, initCourtsJwt("415", Collections.singletonList("415"),
+                                                                 UserType.COURT, Role.SENIOR_JUROR_OFFICER));
+
+        ResponseEntity<String> response = restTemplate.exchange(
+            new RequestEntity<>(requestDto, httpHeaders, POST,
+                URI.create(BASE_URL + "/process-pending-juror")), String.class);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        PendingJuror pendingJuror = pendingJurorRepository.findById("041600001").orElseThrow();
+        assertThat(pendingJuror.getNotes()).isEqualTo("Notes on record");
+        assertThat(pendingJuror.getStatus().getCode()).isEqualTo(PendingJurorStatusEnum.QUEUED.getCode());
+        assertThat(jurorRepository.findById("041600001")).isEmpty();
+        assertThat(jurorPoolRepository.findByPoolCourtLocationLocCodeAndJurorJurorNumberAndIsActiveTrue(
+            "416", "041600001")).isNull();
+    }
 
     private ProcessPendingJurorRequestDto createProcessPendingJurorRequestDto(ApprovalDecision decision) {
         return ProcessPendingJurorRequestDto.builder()
@@ -4249,8 +4271,22 @@ class JurorRecordControllerITest extends AbstractIntegrationTest {
         }
 
         @Test
-        void positiveTypical() {
+        void negativeOtherCourt() {
             setAuthorization("COURT_USER", "414", UserType.COURT);
+            JurorNumberAndPoolNumberDto dto = createDto(JUROR_NUMBER, POOL_NUMBER);
+            ResponseEntity<String> response = restTemplate.exchange(
+                new RequestEntity<>(dto, httpHeaders, HttpMethod.PATCH, URI.create(URL)), String.class);
+
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+            JurorPool jurorPool =
+                jurorPoolRepository.findByJurorJurorNumberAndPoolPoolNumber(JUROR_NUMBER, POOL_NUMBER);
+            assertThat(jurorPool.getStatus().getStatus()).isEqualTo(IJurorStatus.RESPONDED);
+            assertThat(jurorHistoryRepository.findByJurorNumberOrderById(JUROR_NUMBER)).isEmpty();
+        }
+
+        @Test
+        void positiveTypical() {
+            setAuthorization("COURT_USER", "415", UserType.COURT);
             JurorNumberAndPoolNumberDto dto = createDto(JUROR_NUMBER, POOL_NUMBER);
             ResponseEntity<Void> response =
                 restTemplate.exchange(
@@ -4915,7 +4951,7 @@ class JurorRecordControllerITest extends AbstractIntegrationTest {
                 FilterableJurorDetailsRequestDto request =
                     createDto("023456789", null, FilterableJurorDetailsRequestDto.IncludeType.NAME_DETAILS);
                 assertNotFound(triggerInvalid(request), URL,
-                               "Juror not found: JurorNumber: 023456789 Revision: null");
+                               "Unable to find any Juror Pool associations for juror number 023456789");
             }
 
             @Test
@@ -5277,6 +5313,31 @@ class JurorRecordControllerITest extends AbstractIntegrationTest {
             assertThat(historyList.get(2).getHistoryCode()).isEqualTo(HistoryCodeMod.CHANGE_PERSONAL_DETAILS);
             assertThat(historyList.get(2).getOtherInformation()).isEqualTo("Bank Sort Code Changed");
 
+        }
+
+        @Test
+        @Sql({"/db/mod/truncate.sql", "/db/JurorRecordController_editBankDetails.sql"})
+        void editJurorsBankDetailsCourtDoesNotOwnJuror() throws Exception {
+            String jurorNumber = "123456789";
+            RequestBankDetailsDto dto = new RequestBankDetailsDto();
+            dto.setJurorNumber(jurorNumber);
+            dto.setAccountNumber("12345678");
+            dto.setSortCode("112233");
+            dto.setAccountHolderName("A Tester");
+
+            httpHeaders.set(HttpHeaders.AUTHORIZATION, initCourtsJwt("416", Collections.singletonList("416"),
+                                                                     UserType.COURT));
+
+            ResponseEntity<Void> response = restTemplate.exchange(
+                new RequestEntity<>(dto, httpHeaders, HttpMethod.PATCH,
+                    URI.create(BASE_URL + "/update-bank-details")), Void.class);
+
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+            Juror juror = jurorRepository.findByJurorNumber(jurorNumber);
+            assertThat(juror.getSortCode()).isEqualTo("445566");
+            assertThat(juror.getBankAccountNumber()).isEqualTo("87654321");
+            assertThat(juror.getBankAccountName()).isEqualTo("Original Tester");
+            assertThat(jurorHistoryRepository.findByJurorNumberOrderById(jurorNumber)).isEmpty();
         }
 
         @Test
