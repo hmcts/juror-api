@@ -2229,6 +2229,36 @@ public class JurorManagementServiceImplTest {
     }
 
     @Test
+    public void testValidatePoolMembersOtherSendingCourtForbidden() {
+        BureauJwtPayload payload = TestUtils.mockCourtUser("416");
+        assertMovementValidationForbidden(payload);
+    }
+
+    @Test
+    public void testValidatePoolMembersMissingStaffForbidden() {
+        BureauJwtPayload payload = TestUtils.mockCourtUser("415");
+        payload.setStaff(null);
+        assertMovementValidationForbidden(payload);
+    }
+
+    @Test
+    public void testValidatePoolMembersMissingCourtsForbidden() {
+        BureauJwtPayload payload = TestUtils.mockCourtUser("415");
+        payload.getStaff().setCourts(null);
+        assertMovementValidationForbidden(payload);
+    }
+
+    private void assertMovementValidationForbidden(BureauJwtPayload payload) {
+        JurorManagementRequestDto request = new JurorManagementRequestDto("415230701", "415", "435",
+            LocalDate.of(2023, 7, 17), Arrays.asList("111111111", "222222222"));
+
+        assertThatExceptionOfType(MojException.Forbidden.class).isThrownBy(() ->
+            jurorManagementService.validatePoolMembers(payload, request));
+
+        verifyNoInteractions(jurorPoolRepository, courtLocationRepository, poolRequestRepository);
+    }
+
+    @Test
     public void test_validatePoolMembers_sourceCourtLocation_notFound() {
         String sourcePoolNumber = "415230701";
         String sourceCourtLocCode = "415";
