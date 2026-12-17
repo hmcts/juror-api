@@ -25,6 +25,7 @@ import uk.gov.hmcts.juror.api.juror.controller.PublicAuthenticationController.Pu
 import uk.gov.hmcts.juror.api.juror.service.PublicAuthenticationServiceImpl;
 
 import java.net.URI;
+import java.sql.Timestamp;
 import java.util.Collections;
 
 import static net.javacrumbs.jsonunit.assertj.JsonAssertions.assertThatJson;
@@ -341,6 +342,15 @@ public class PublicAuthenticationControllerTest extends AbstractIntegrationTest 
             jdbcTemplate.queryForObject("select is_locked from juror_mod.juror where juror_number = '644892530'",
                 Boolean.class)).isEqualTo(true);
 
+        String selectLockTime = "select lock_time from juror_mod.juror where juror_number = ?";
+        Timestamp lockTime = jdbcTemplate.queryForObject(selectLockTime, Timestamp.class, jurorNumber);
+        assertThat(lockTime).isNotNull();
+
+        exchange = template.exchange(requestEntity, new ParameterizedTypeReference<>() {});
+        assertThat(exchange.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(exchange.getBody().getMessage()).isEqualTo("Invalid credentials");
+        assertThat(jdbcTemplate.queryForObject(selectLockTime, Timestamp.class, jurorNumber)).isEqualTo(lockTime);
+
         // valid login should result in lock error
         requestDto = PublicAuthenticationRequestDto.builder()
             .jurorNumber(jurorNumber)
@@ -363,9 +373,15 @@ public class PublicAuthenticationControllerTest extends AbstractIntegrationTest 
             PublicAuthenticationServiceImpl.JurorAccountBlockedException.class.getName());
         assertThat(exchangeLocked.getBody().getMessage()).isEqualTo("Juror account is locked");
 
-        // failed login count should have been cleared
-        assertThat(jdbcTemplate.queryForObject("select sum(login_attempts) from juror_mod.juror",
-            Integer.class)).isEqualTo(0);
+        assertThat(jdbcTemplate.queryForObject("select login_attempts from juror_mod.juror where juror_number = ?",
+            Integer.class, jurorNumber)).isZero();
+
+        jdbcTemplate.update("update juror_mod.juror set lock_time = lock_time - interval '1 hour' "
+            + "where juror_number = ?", jurorNumber);
+        ResponseEntity<PublicAuthenticationResponseDto> exchangeUnlocked = template.exchange(requestEntity,
+            new ParameterizedTypeReference<>() {});
+        assertThat(exchangeUnlocked.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(jdbcTemplate.queryForObject(selectLockTime, Timestamp.class, jurorNumber)).isNull();
     }
 
     @Test

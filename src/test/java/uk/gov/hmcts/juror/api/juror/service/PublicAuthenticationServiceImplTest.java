@@ -19,9 +19,11 @@ import uk.gov.hmcts.juror.api.moj.service.JurorServiceModImpl;
 import uk.gov.hmcts.juror.api.moj.service.summonsmanagement.JurorResponseServiceImpl;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.when;
 
 @RunWith(MockitoJUnitRunner.StrictStubs.class)
@@ -63,15 +65,47 @@ public class PublicAuthenticationServiceImplTest {
         assertThat(response.isDigitalByDefault()).isFalse();
     }
 
+    @Test
+    public void authenticationJuror_expiredLockWithInvalidCredentials_recordsFirstFailedAttempt() {
+        Juror juror = createJuror(false);
+        juror.setLocked(true);
+        juror.setLockTime(LocalDateTime.now().minusHours(1));
+        stubJurorLookup(juror);
+
+        PublicAuthenticationRequestDto request = createAuthenticationRequest();
+        request.setLastName("Jones");
+
+        assertThatThrownBy(() -> publicAuthenticationService.authenticationJuror(request))
+            .isInstanceOf(PublicAuthenticationServiceImpl.InvalidJurorCredentialsException.class);
+        assertThat(juror.isLocked()).isFalse();
+        assertThat(juror.getLockTime()).isNull();
+        assertThat(juror.getLoginAttempts()).isEqualTo(1);
+    }
+
+    @Test
+    public void authenticationJuror_lockedWithoutLockTime_rejectsValidCredentials() {
+        Juror juror = createJuror(false);
+        juror.setLocked(true);
+        stubJurorLookup(juror);
+
+        assertThatThrownBy(() -> publicAuthenticationService.authenticationJuror(createAuthenticationRequest()))
+            .isInstanceOf(PublicAuthenticationServiceImpl.JurorAccountBlockedException.class);
+        assertThat(juror.isLocked()).isTrue();
+    }
+
     private void setupAuthentication(boolean jurorDigitalByDefault, boolean courtDigitalByDefault) {
         Juror juror = createJuror(jurorDigitalByDefault);
         JurorPool jurorPool = createJurorPool(juror, courtDigitalByDefault);
 
-        when(jurorResponseServiceImpl.getCommonJurorResponseOptional(JUROR_NUMBER)).thenReturn(Optional.empty());
-        when(jurorServiceModImpl.getJurorOptionalFromJurorNumber(JUROR_NUMBER)).thenReturn(Optional.of(juror));
+        stubJurorLookup(juror);
         when(jurorPoolRepository.findByJurorJurorNumberAndStatusStatusAndIsActive(
             JUROR_NUMBER, IJurorStatus.SUMMONED, true)).thenReturn(Optional.of(jurorPool));
         when(featureFlags.isEnabled(DIGITAL_BY_DEFAULT_FEATURE_FLAG)).thenReturn(true);
+    }
+
+    private void stubJurorLookup(Juror juror) {
+        when(jurorResponseServiceImpl.getCommonJurorResponseOptional(JUROR_NUMBER)).thenReturn(Optional.empty());
+        when(jurorServiceModImpl.getJurorOptionalFromJurorNumber(JUROR_NUMBER)).thenReturn(Optional.of(juror));
     }
 
     private PublicAuthenticationRequestDto createAuthenticationRequest() {

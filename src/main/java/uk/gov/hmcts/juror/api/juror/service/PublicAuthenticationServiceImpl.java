@@ -40,7 +40,7 @@ public class PublicAuthenticationServiceImpl implements PublicAuthenticationServ
     private static final String JUROR_ALREADY_RESPONDED = "Juror already responded";
     private static final Integer MAX_FAILED_LOGIN_ATTEMPTS = 3;
 
-    private static final long LOCK_TIME_DURATION = 30 * 60 * 1000; // 1 minutes
+    private static final long LOCK_TIME_DURATION = 30 * 60 * 1000; // 30 minutes
     private final JurorPoolRepository jurorPoolRepository;
     private final JurorRepository jurorRepository;
     private final JurorServiceModImpl jurorServiceModImpl;
@@ -73,18 +73,22 @@ public class PublicAuthenticationServiceImpl implements PublicAuthenticationServ
                     return new InvalidJurorCredentialsException("Bad credentials");
                 });
 
-            if (juror.isLocked()) {
-                log.info("Checking account can be unlocked for juror {}",credentials.getJurorNumber());
-                if (unlockWhenTimePassed(juror)) {
-                    log.info("Juror account unlocked for {}", credentials.getJurorNumber());
-                } else {
-                    log.debug("Account locked: {}", credentials.getJurorNumber());
-                    throw new JurorAccountBlockedException("Juror account is locked");
-                }
-            } else if (!isValidCredentials(juror, credentials)) {
+            boolean validCredentials = isValidCredentials(juror, credentials);
+            if (unlockWhenTimePassed(juror)) {
+                log.info("Juror account unlocked for {}", credentials.getJurorNumber());
+            }
+
+            if (!validCredentials) {
                 log.info("Credentials do not match for juror: {}", credentials.getJurorNumber());
-                saveFailedLoginAttempts(juror);
+                if (!juror.isLocked()) {
+                    saveFailedLoginAttempts(juror);
+                }
                 throw new InvalidJurorCredentialsException("Invalid credentials");
+            }
+
+            if (juror.isLocked()) {
+                log.debug("Account locked: {}", credentials.getJurorNumber());
+                throw new JurorAccountBlockedException("Juror account is locked");
             }
 
             JurorPool jurorPool = jurorPoolRepository.findByJurorJurorNumberAndStatusStatusAndIsActive(
@@ -169,7 +173,7 @@ public class PublicAuthenticationServiceImpl implements PublicAuthenticationServ
     }
 
     public boolean unlockWhenTimePassed(Juror juror) {
-        if (juror.isLocked()) {
+        if (juror.isLocked() && juror.getLockTime() != null) {
             long lockTime = juror.getLockTime().toInstant(ZoneOffset.UTC).toEpochMilli();
             long currentTime = LocalDateTime.now().toInstant(ZoneOffset.UTC).toEpochMilli();
             if (currentTime - lockTime >= LOCK_TIME_DURATION) {
