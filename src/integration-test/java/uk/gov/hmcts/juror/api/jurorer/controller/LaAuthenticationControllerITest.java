@@ -49,8 +49,8 @@ import static org.springframework.http.HttpMethod.POST;
 @Sql({"/db/jurorer/teardownUsers.sql", "/db/jurorer/createUsers.sql"})
 @RequiredArgsConstructor(onConstructor_ = @Autowired)
 @SuppressWarnings("PMD.ExcessiveImports")
-public class LaAuthenticationControllerITest extends AbstractIntegrationTest {
-    public static final String BASE_URL = "/api/v1/auth/juror-er";
+class LaAuthenticationControllerITest extends AbstractIntegrationTest {
+    static final String BASE_URL = "/api/v1/auth/juror-er";
 
     @Autowired
     private TestRestTemplate template;
@@ -62,7 +62,7 @@ public class LaAuthenticationControllerITest extends AbstractIntegrationTest {
 
     @SuppressWarnings("PMD.SignatureDeclareThrowsException")
     @BeforeEach
-    public void setUp() throws Exception {
+    void setUp() throws Exception {
         HttpHeaders httpHeaders = new HttpHeaders();
         httpHeaders.setAccept(Collections.singletonList(MediaType.APPLICATION_JSON));
     }
