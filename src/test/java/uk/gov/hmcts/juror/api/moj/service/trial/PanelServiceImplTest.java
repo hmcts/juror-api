@@ -5,6 +5,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -388,7 +390,9 @@ class PanelServiceImplTest {
 
     @Test
     void requestEmpanelHappyPath() {
-        doReturn(Collections.singletonList(createSinglePanelData())).when(panelRepository)
+        Panel panel = createSinglePanelData();
+        panel.setResult(null);
+        doReturn(Collections.singletonList(panel)).when(panelRepository)
             .findByTrialTrialNumberAndTrialCourtLocationLocCode(
                 "T100000025", "415");
         doReturn(true).when(trialRepository)
@@ -403,6 +407,37 @@ class PanelServiceImplTest {
         assertThat(empanelListDtoCall.getEmpanelList().getFirst().getLastName()).isEqualTo("LNAME");
         assertThat(empanelListDtoCall.getEmpanelList().getFirst().getStatus()).isNull();
 
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "RETURNED, false", "RETURNED, true",
+        "NOT_USED, false", "NOT_USED, true",
+        "CHALLENGED, false", "CHALLENGED, true",
+        "JUROR, false", "JUROR, true",
+        ", true"
+    })
+    void requestEmpanelExcludesProcessedMembers(PanelResult result, boolean completed) {
+        Panel panel = createSinglePanelData();
+        panel.setResult(result);
+        panel.setCompleted(completed);
+        doReturn(List.of(panel)).when(panelRepository)
+            .findByTrialTrialNumberAndTrialCourtLocationLocCode("T100000025", "415");
+
+        EmpanelListDto response = panelService.requestEmpanel(1, "T100000025", "415");
+
+        assertThat(response.getEmpanelList()).isEmpty();
+        assertThat(response.getTotalJurorsForEmpanel()).isEqualTo(1);
+        verify(jurorPoolRepository, never()).findByJurorNumberAndIsActiveAndCourt(anyString(), any(), any());
+        verify(panelRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void requestEmpanelNoPanelMembers() {
+        doReturn(List.of()).when(panelRepository)
+            .findByTrialTrialNumberAndTrialCourtLocationLocCode("T100000025", "415");
+
+        assertThat(panelService.requestEmpanel(1, "T100000025", "415").getEmpanelList()).isEmpty();
     }
 
     @Test
