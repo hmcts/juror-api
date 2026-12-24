@@ -17,12 +17,11 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 import uk.gov.hmcts.juror.api.AbstractIntegrationTest;
-import uk.gov.hmcts.juror.api.config.bureau.BureauJwtPayload;
 import uk.gov.hmcts.juror.api.jurorer.controller.dto.ExportLaEmailAddressResponseDto;
+import uk.gov.hmcts.juror.api.moj.domain.Role;
 import uk.gov.hmcts.juror.api.moj.domain.UserType;
 
 import java.net.URI;
-import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -58,8 +57,8 @@ public class LaEmailAddressControllerITest extends AbstractIntegrationTest {
     private HttpHeaders httpHeaders;
 
     @BeforeEach
-    public void setUp() throws Exception {
-        initBureauHeaders();
+    public void setUp() {
+        httpHeaders = initialiseHeaders(BUREAU_USER, UserType.BUREAU, Set.of(Role.MANAGER), "400");
     }
 
     @Nested
@@ -366,10 +365,21 @@ public class LaEmailAddressControllerITest extends AbstractIntegrationTest {
         }
 
         @Test
-        @DisplayName("Should return FORBIDDEN when user is not Bureau user")
-        void exportEmailAddressesNotBureauUser() {
-            // Create court user JWT instead of bureau
-            String courtJwt = createJwt("COURT_USER", "415", UserType.COURT, Set.of(), "415");
+        @DisplayName("Should return FORBIDDEN for a bureau user without the manager role")
+        void exportEmailAddressesBureauNonManagerForbidden() {
+            httpHeaders.set(HttpHeaders.AUTHORIZATION, createJwtBureau(BUREAU_USER));
+
+            ResponseEntity<String> response = restTemplate.exchange(
+                new RequestEntity<>(httpHeaders, GET, URI.create(URL)),
+                String.class);
+
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        }
+
+        @Test
+        @DisplayName("Should return FORBIDDEN for a court manager")
+        void exportEmailAddressesCourtManagerForbidden() {
+            String courtJwt = createJwtCourt(COURT_USER, Set.of(Role.MANAGER), "415", "415");
             httpHeaders.set(HttpHeaders.AUTHORIZATION, courtJwt);
 
             ResponseEntity<String> response = restTemplate.exchange(
@@ -394,21 +404,5 @@ public class LaEmailAddressControllerITest extends AbstractIntegrationTest {
                 .as("HTTP status should be INTERNAL_SERVER_ERROR")
                 .isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
         }
-    }
-
-    private void initBureauHeaders() {
-        BureauJwtPayload payload = BureauJwtPayload.builder()
-            .login(BUREAU_USER)
-            .staff(BureauJwtPayload.Staff.builder()
-                       .name("Bureau User")
-                       .active(1)
-                       .build())
-            .userType(UserType.BUREAU)
-            .owner("400")
-            .build();
-
-        httpHeaders = new HttpHeaders();
-        httpHeaders.set(HttpHeaders.AUTHORIZATION, mintBureauJwt(payload));
-        httpHeaders.setAccept(Collections.singletonList(org.springframework.http.MediaType.APPLICATION_JSON));
     }
 }

@@ -26,8 +26,9 @@ public class LaEmailAddressController {
     private final LaUserService userService;
 
     @GetMapping("/email-addresses")
-    @Operation(summary = "Get a list of all email addresses associated with all Local Authorities")
-    @PreAuthorize(SecurityUtil.IS_BUREAU)
+    @Operation(summary = "Get a list of all email addresses associated with all Local Authorities",
+        description = "Requires the bureau manager role.")
+    @PreAuthorize(SecurityUtil.IS_BUREAU_MANAGER)
     public ResponseEntity<ExportLaEmailAddressResponseDto> exportEmailAddresses(
         @RequestParam(value = "active_only", required = false, defaultValue = "false")
         @Parameter(description = "Filter to only active users. If false, returns all users (active and inactive).",
