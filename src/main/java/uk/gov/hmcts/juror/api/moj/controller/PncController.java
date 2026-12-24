@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import uk.gov.hmcts.juror.api.config.security.IsCourtUser;
 import uk.gov.hmcts.juror.api.moj.client.contracts.PncCheckServiceClient;
 import uk.gov.hmcts.juror.api.validation.JurorNumber;
 
@@ -30,6 +31,7 @@ public class PncController {
     private final PncCheckServiceClient pncCheckServiceClient;
 
     @PatchMapping("/manual")
+    @IsCourtUser
     @Operation(summary = "Manually run a police check ",
         description = "Updates the juror police national computer check status")
     public ResponseEntity<Void> manualPncCheck(

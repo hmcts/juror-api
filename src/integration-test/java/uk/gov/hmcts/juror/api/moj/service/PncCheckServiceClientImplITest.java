@@ -3,20 +3,17 @@ package uk.gov.hmcts.juror.api.moj.service;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.github.tomakehurst.wiremock.junit5.WireMockTest;
-import io.jsonwebtoken.Jwts;
 import org.apache.hc.core5.http.ContentType;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.resttestclient.TestRestTemplate;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.http.RequestEntity;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.context.ActiveProfiles;
@@ -25,13 +22,11 @@ import org.springframework.test.context.junit.jupiter.SpringExtension;
 import uk.gov.hmcts.juror.api.AbstractIntegrationTest;
 import uk.gov.hmcts.juror.api.TestUtil;
 import uk.gov.hmcts.juror.api.config.RemoteConfig;
-import uk.gov.hmcts.juror.api.config.bureau.BureauJwtPayload;
 import uk.gov.hmcts.juror.api.moj.client.contracts.PncCheckServiceClient;
+import uk.gov.hmcts.juror.api.moj.domain.UserType;
 
 import java.net.URI;
-import java.time.Instant;
-import java.time.temporal.ChronoUnit;
-import java.util.Collections;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -41,8 +36,7 @@ import static org.assertj.core.api.Assertions.assertThat;
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     properties = {
         "uk.gov.hmcts.juror.remote.pnc-check-service.security.secret="
-            + "dGhpcy1pcy1hLXRlc3Qta2V5LWZvci11cy13aGVuLWNyZWF0aW5nLXNlY3JldHM=",
-        "jwt.secret.bureau=dGhpcy1pcy1hLXRlc3Qta2V5LWZvci11cy13aGVuLWNyZWF0aW5nLXNlY3JldHM="
+            + "dGhpcy1pcy1hLXRlc3Qta2V5LWZvci11cy13aGVuLWNyZWF0aW5nLXNlY3JldHM="
     }
 )
 @ActiveProfiles("test")
@@ -57,25 +51,9 @@ class PncCheckServiceClientImplITest extends AbstractIntegrationTest {
 
     private HttpHeaders httpHeaders;
 
-    @Value("${jwt.secret.bureau}")
-    protected String bureauSecret;
-
-    @SuppressWarnings("PMD.SignatureDeclareThrowsException")
     @BeforeEach
-    void setUp() throws Exception {
-        initHeaders();
-    }
-
-    @SuppressWarnings("PMD.SignatureDeclareThrowsException")
-    private void initHeaders() throws Exception {
-        final String bureauJwt = mintBureauJwt(BureauJwtPayload.builder()
-            .login("BUREAU_USER")
-            .owner("400")
-            .build());
-
-        httpHeaders = new HttpHeaders();
-        httpHeaders.set(HttpHeaders.AUTHORIZATION, bureauJwt);
-        httpHeaders.setAccept(Collections.singletonList(MediaType.APPLICATION_JSON));
+    void setUp() {
+        httpHeaders = initialiseHeaders(COURT_USER, UserType.COURT, Set.of(), "415");
     }
 
     protected void stubResponse(
@@ -108,6 +86,20 @@ class PncCheckServiceClientImplITest extends AbstractIntegrationTest {
         RequestEntity<Void> requestEntity = new RequestEntity<>(httpHeaders, HttpMethod.PATCH, uri);
         ResponseEntity<Void> response = template.exchange(requestEntity, Void.class);
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+    }
+
+    @Test
+    @DisplayName("Bureau users cannot run a manual PNC check")
+    @Sql({"/db/mod/truncate.sql", "/db/PncCheck_CreateJurors.sql"})
+    void pncCheckForbiddenForBureauUser() {
+        HttpHeaders bureauHeaders = initialiseHeaders(BUREAU_USER, UserType.BUREAU, Set.of(), "400");
+        URI uri = URI.create("/api/v1/moj/pnc/manual?juror_number=111111111");
+
+        RequestEntity<Void> requestEntity = new RequestEntity<>(bureauHeaders, HttpMethod.PATCH, uri);
+        ResponseEntity<Void> response = template.exchange(requestEntity, Void.class);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        WireMock.verify(0, WireMock.postRequestedFor(WireMock.anyUrl()));
     }
 
     @Test
@@ -174,11 +166,5 @@ class PncCheckServiceClientImplITest extends AbstractIntegrationTest {
         RequestEntity<Void> requestEntity = new RequestEntity<>(httpHeaders, HttpMethod.PATCH, uri);
         ResponseEntity<Void> response = template.exchange(requestEntity, Void.class);
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
-    }
-
-    @Override
-    protected String mintBureauJwt(final BureauJwtPayload payload) {
-        return TestUtil.mintBureauJwt(payload, Jwts.SIG.HS256, bureauSecret,
-            Instant.now().plus(100L * 365L, ChronoUnit.DAYS));
     }
 }
