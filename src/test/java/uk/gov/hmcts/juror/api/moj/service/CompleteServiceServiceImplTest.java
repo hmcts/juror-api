@@ -1,11 +1,13 @@
 package uk.gov.hmcts.juror.api.moj.service;
 
 import org.apache.commons.lang3.RandomStringUtils;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import uk.gov.hmcts.juror.api.TestConstants;
+import uk.gov.hmcts.juror.api.TestUtils;
 import uk.gov.hmcts.juror.api.moj.controller.request.CompleteServiceJurorNumberListDto;
 import uk.gov.hmcts.juror.api.moj.controller.request.JurorNumberListDto;
 import uk.gov.hmcts.juror.api.moj.controller.response.CompleteServiceValidationResponseDto;
@@ -26,17 +28,19 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 @DisplayName("CompleteServiceServiceImpl")
 class CompleteServiceServiceImplTest {
+
+    private static final String OWNER = "415";
 
     private JurorPoolRepository jurorPoolRepository;
     private JurorStatusRepository jurorStatusRepository;
@@ -44,8 +48,14 @@ class CompleteServiceServiceImplTest {
     private JurorRepository jurorRepository;
     private CompleteServiceServiceImpl completeServiceService;
 
+    @AfterEach
+    void afterEach() {
+        TestUtils.afterAll();
+    }
+
     @BeforeEach
     void beforeEach() {
+        TestUtils.mockCourtUser(OWNER);
         this.jurorPoolRepository = mock(JurorPoolRepository.class);
         this.jurorStatusRepository = mock(JurorStatusRepository.class);
         this.jurorHistoryService = mock(JurorHistoryService.class);
@@ -101,6 +111,7 @@ class CompleteServiceServiceImplTest {
                     TestConstants.VALID_POOL_NUMBER);
 
             verify(jurorPool, times(1)).getStatus();
+            verify(jurorPool).getOwner();
 
 
             verifyNoMoreInteractions(jurorPoolRepository, jurorPoolRepository, jurorRepository, jurorHistoryService,
@@ -194,8 +205,8 @@ class CompleteServiceServiceImplTest {
                 .createCompleteServiceHistory(jurorPool);
             verify(jurorPool, times(1)).getJuror();
             verify(jurorPool, times(1)).getStatus();
+            verify(jurorPool).getOwner();
             verify(jurorPool, times(1)).setStatus(completedStatus);
-            verify(jurorPool, never()).setIsActive(anyBoolean());
             verify(jurorPool, times(1)).setOnCall(false);
 
             verify(juror, times(1))
@@ -306,6 +317,7 @@ class CompleteServiceServiceImplTest {
             when(juror.getLastName()).thenReturn(lastName);
 
             when(jurorPool.getJuror()).thenReturn(juror);
+            when(jurorPool.getOwner()).thenReturn(OWNER);
 
             when(jurorPoolRepository.findByJurorJurorNumberAndStatusAndIsActive(jurorNumber,
                 jurorStatus, true)).thenReturn(jurorPool);
@@ -324,9 +336,9 @@ class CompleteServiceServiceImplTest {
                 .createCompleteServiceHistory(jurorPool);
             verify(jurorPool, times(1)).getJuror();
             verify(jurorPool, times(1)).setStatus(completedStatus);
+            verify(jurorPool).getOwner();
             verify(jurorPool, times(1)).setNextDate(null);
             verify(jurorPool, times(1)).setOnCall(false);
-            verify(jurorPool, never()).setIsActive(anyBoolean());
 
             verify(juror, times(1))
                 .setCompletionDate(localDate);
@@ -644,6 +656,7 @@ class CompleteServiceServiceImplTest {
             JurorPool jurorPool = mock(JurorPool.class);
             Juror juror = mock(Juror.class);
             when(jurorPool.getJuror()).thenReturn(juror);
+            when(jurorPool.getOwner()).thenReturn(OWNER);
             JurorStatus completeStatus = mock(JurorStatus.class);
             JurorStatus respondedStatus = mock(JurorStatus.class);
 
@@ -666,6 +679,7 @@ class CompleteServiceServiceImplTest {
             verify(jurorStatusRepository, times(1)).findById(IJurorStatus.COMPLETED);
             verify(jurorStatusRepository, times(1)).findById(IJurorStatus.RESPONDED);
 
+            verify(jurorPool).getOwner();
             verify(jurorPool, times(1)).setStatus(respondedStatus);
             verify(jurorPool, times(1)).getJuror();
             verify(juror, times(1)).setCompletionDate(null);
@@ -719,6 +733,85 @@ class CompleteServiceServiceImplTest {
         }
     }
 
+    @Nested
+    class CourtOwnership {
+
+        @Test
+        void negativeCompleteOtherCourtsPool() {
+            JurorPool jurorPool = mock(JurorPool.class);
+            when(jurorPool.getOwner()).thenReturn("416");
+            when(jurorPoolRepository.findByJurorJurorNumberAndPoolPoolNumber(
+                TestConstants.VALID_JUROR_NUMBER, TestConstants.VALID_POOL_NUMBER)).thenReturn(jurorPool);
+
+            assertThrows(MojException.Forbidden.class, () -> completeServiceService.completeService(
+                    TestConstants.VALID_POOL_NUMBER,
+                    createCompleteServiceJurorNumberListDto(LocalDate.now(), TestConstants.VALID_JUROR_NUMBER)));
+
+            verify(jurorPool, never()).getJuror();
+            verify(jurorPool).getOwner();
+            verifyNoMoreInteractions(jurorPool);
+            verify(jurorPoolRepository, never()).save(jurorPool);
+            verifyNoInteractions(jurorRepository, jurorHistoryService);
+        }
+
+        @Test
+        void negativeValidateOtherCourtsPool() {
+            JurorPool jurorPool = mock(JurorPool.class);
+            when(jurorPool.getOwner()).thenReturn("416");
+            when(jurorPoolRepository.findByJurorJurorNumberAndPoolPoolNumber(
+                TestConstants.VALID_JUROR_NUMBER, TestConstants.VALID_POOL_NUMBER)).thenReturn(jurorPool);
+
+            assertThrows(MojException.Forbidden.class, () -> completeServiceService.validateCanCompleteService(
+                    TestConstants.VALID_POOL_NUMBER,
+                    createJurorNumberListDto(TestConstants.VALID_JUROR_NUMBER)));
+
+            verify(jurorPool, never()).getJuror();
+            verify(jurorPool).getOwner();
+            verifyNoMoreInteractions(jurorPool);
+            verify(jurorPoolRepository, never()).save(jurorPool);
+            verifyNoInteractions(jurorRepository, jurorHistoryService);
+        }
+
+        @Test
+        void negativeDismissalOtherCourtsPool() {
+            JurorPool jurorPool = mock(JurorPool.class);
+            when(jurorPool.getOwner()).thenReturn("416");
+            JurorStatus status = new JurorStatus();
+            when(jurorStatusRepository.findById(IJurorStatus.RESPONDED)).thenReturn(Optional.of(status));
+            when(jurorPoolRepository.findByJurorJurorNumberAndStatusAndIsActive(
+                TestConstants.VALID_JUROR_NUMBER, status, true)).thenReturn(jurorPool);
+
+            assertThrows(MojException.Forbidden.class, () -> completeServiceService.completeDismissedJurorsService(
+                    createCompleteServiceJurorNumberListDto(LocalDate.now(), TestConstants.VALID_JUROR_NUMBER)));
+
+            verify(jurorPool, never()).getJuror();
+            verify(jurorPool).getOwner();
+            verifyNoMoreInteractions(jurorPool);
+            verify(jurorPoolRepository, never()).save(jurorPool);
+            verifyNoInteractions(jurorRepository, jurorHistoryService);
+        }
+
+        @Test
+        void negativeUncompleteOtherCourtsPool() {
+            JurorPool jurorPool = mock(JurorPool.class);
+            when(jurorPool.getOwner()).thenReturn("416");
+            JurorStatus status = new JurorStatus();
+            when(jurorStatusRepository.findById(IJurorStatus.COMPLETED)).thenReturn(Optional.of(status));
+            when(jurorPoolRepository.findByJurorJurorNumberAndPoolPoolNumberAndStatus(
+                TestConstants.VALID_JUROR_NUMBER, TestConstants.VALID_POOL_NUMBER, status)).thenReturn(jurorPool);
+
+            assertThrows(MojException.Forbidden.class, () -> completeServiceService.uncompleteJurorsService(
+                    TestConstants.VALID_JUROR_NUMBER, TestConstants.VALID_POOL_NUMBER));
+
+            verify(jurorPool, never()).getJuror();
+            verify(jurorPool).getOwner();
+            verifyNoMoreInteractions(jurorPool);
+            verify(jurorPoolRepository, never()).save(jurorPool);
+            verifyNoInteractions(jurorRepository, jurorHistoryService);
+        }
+
+    }
+
     private void createJurorPoolMock(String jurorPoolNumber, int jurorPoolStatus, String jurorNumber,
                                      String firstName, String lastName) {
         createJurorPoolMock(jurorPoolNumber, jurorPoolStatus, jurorNumber, firstName, lastName,
@@ -736,6 +829,7 @@ class CompleteServiceServiceImplTest {
         when(juror.getLastName()).thenReturn(lastName);
 
         when(jurorPool.getJuror()).thenReturn(juror);
+        when(jurorPool.getOwner()).thenReturn(OWNER);
         when(jurorPool.getStatus()).thenReturn(jurorStatus);
 
         when(jurorPoolRepository.findByJurorJurorNumberAndPoolPoolNumber(jurorNumber, jurorPoolNumber))

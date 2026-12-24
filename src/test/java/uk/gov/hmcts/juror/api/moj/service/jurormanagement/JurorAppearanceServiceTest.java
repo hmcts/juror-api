@@ -196,6 +196,95 @@ class JurorAppearanceServiceTest {
         }
     }
 
+    @Nested
+    class AttendanceCourtAccess {
+        @Test
+        void absentOtherCourtForbidden() {
+            UpdateAttendanceDto request = buildUpdateAttendanceDto(new ArrayList<>());
+            request.getCommonData().setLocationCode("416");
+
+            assertThatExceptionOfType(MojException.Forbidden.class).isThrownBy(() ->
+                jurorAppearanceService.markJurorAsAbsent(buildPayload("415", List.of("415")), request.getCommonData()));
+
+            verifyNoInteractions(appearanceRepository, courtLocationRepository, jurorHistoryService);
+        }
+
+        @Test
+        void bulkConfirmationOtherCourtForbidden() {
+            UpdateAttendanceDto request = buildUpdateAttendanceDto(new ArrayList<>());
+            request.getCommonData().setLocationCode("416");
+            request.getCommonData().setStatus(UpdateAttendanceStatus.CONFIRM_ATTENDANCE);
+
+            assertThatExceptionOfType(MojException.Forbidden.class).isThrownBy(() ->
+                jurorAppearanceService.updateAttendance(buildPayload("415", List.of("415")), request));
+
+            verifyNoInteractions(appearanceRepository, jurorHistoryService);
+        }
+
+        @Test
+        void confirmationOtherCourtForbidden() {
+            CourtLocation court = new CourtLocation();
+            court.setOwner("416");
+            court.setLocCode("416");
+            doReturn(Optional.of(court)).when(courtLocationRepository).findByLocCode("416");
+            ConfirmAttendanceDto request = ConfirmAttendanceDto.builder().jurorNumber(JUROR1)
+                .attendanceDate(now().minusDays(1)).locationCode("416").build();
+
+            assertThatExceptionOfType(MojException.Forbidden.class).isThrownBy(() ->
+                jurorAppearanceService.confirmAttendance(request));
+
+            verifyNoInteractions(jurorRepository, jurorPoolRepository, appearanceRepository, jurorHistoryService);
+        }
+
+        @Test
+        void juryConfirmationOtherCourtForbidden() {
+            CourtLocation court = new CourtLocation();
+            court.setOwner("416");
+            court.setLocCode("416");
+            doReturn(Optional.of(court)).when(courtLocationRepository).findByLocCode("416");
+            UpdateAttendanceDto request = buildUpdateAttendanceDto(new ArrayList<>());
+            request.getCommonData().setLocationCode("416");
+
+            assertThatExceptionOfType(MojException.Forbidden.class).isThrownBy(() ->
+                jurorAppearanceService.confirmJuryAttendance(request));
+
+            verifyNoInteractions(jurorRepository, jurorPoolRepository, appearanceRepository, jurorHistoryService);
+        }
+
+        @ParameterizedTest
+        @ValueSource(booleans = {false, true})
+        void transferredJurorOtherPoolForbidden(boolean jury) {
+            CourtLocation court = new CourtLocation();
+            court.setOwner("415");
+            court.setLocCode("415");
+            doReturn(Optional.of(court)).when(courtLocationRepository).findByLocCode("415");
+            Juror juror = new Juror();
+            juror.setJurorNumber(JUROR1);
+            JurorPool owned = getJurorPool(juror, IJurorStatus.RESPONDED);
+            owned.setOwner("415");
+            doReturn(owned).when(jurorPoolService).getJurorPoolFromUser(JUROR1);
+            juror.setAssociatedPools(Set.of(owned));
+            JurorPool foreign = getJurorPool(juror, IJurorStatus.RESPONDED);
+            foreign.setOwner("416");
+            doReturn(Optional.of(juror)).when(jurorRepository).findById(JUROR1);
+            doReturn(foreign).when(jurorPoolRepository).findByJurorNumberAndIsActiveAndCourt(JUROR1, true, court);
+
+            assertThatExceptionOfType(MojException.Forbidden.class).isThrownBy(() -> {
+                if (jury) {
+                    UpdateAttendanceDto request = buildUpdateAttendanceDto(new ArrayList<>(List.of(JUROR1)));
+                    jurorAppearanceService.confirmJuryAttendance(request);
+                } else {
+                    jurorAppearanceService.confirmAttendance(ConfirmAttendanceDto.builder().jurorNumber(JUROR1)
+                        .attendanceDate(now().minusDays(1)).locationCode("415").build());
+                }
+            });
+
+            verify(appearanceRepository, never()).save(any());
+            verify(appearanceRepository, never()).saveAndFlush(any());
+            verifyNoInteractions(jurorHistoryService, jurorExpenseService);
+        }
+    }
+
     @Test
     void markJurorAsAbsentCourtLocationNotFound() {
         List<String> jurors = new ArrayList<>();
@@ -3074,6 +3163,7 @@ class JurorAppearanceServiceTest {
         @Test
         @DisplayName("Confirm Juror attendance - Juror owner invalid")
         void confirmAttendanceInvalidJurorOwner() {
+            TestUtils.setUpMockAuthentication("416", "COURT_USER", "1", List.of("416"));
 
 
             final String locationCode = "416";
@@ -3089,7 +3179,7 @@ class JurorAppearanceServiceTest {
 
             final JurorPool jurorPool = getJurorPool(juror, IJurorStatus.RESPONDED);
             jurorPool.setPool(poolRequest);
-            jurorPool.setOwner("416");
+            jurorPool.setOwner("415");
 
             Set<JurorPool> jurorPools = new HashSet<>();
             jurorPools.add(jurorPool);
@@ -3158,7 +3248,7 @@ class JurorAppearanceServiceTest {
                     jurorAppearanceService.confirmJuryAttendance(request))
                 .as("Court location not found").withMessageContaining("Court location not found");
 
-            verify(appearanceRepository, times(1)).getNextAttendanceAuditNumber();
+            verifyNoInteractions(appearanceRepository);
             verify(courtLocationRepository, times(1)).findByLocCode(locationCode);
             verifyNoInteractions(jurorRepository);
             verifyNoInteractions(jurorPoolRepository);

@@ -12,8 +12,11 @@ import uk.gov.hmcts.juror.api.moj.controller.reports.response.StandardTableData;
 import uk.gov.hmcts.juror.api.moj.report.AbstractStandardReportControllerITest;
 import uk.gov.hmcts.juror.api.moj.report.ReportHashMap;
 import uk.gov.hmcts.juror.api.moj.report.ReportLinkedMap;
+import uk.gov.hmcts.juror.api.moj.service.trial.PanelService;
 
 import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
 
 @Sql({
     "/db/truncate.sql",
@@ -23,9 +26,12 @@ import java.util.List;
 })
 class PanelMembersStatusReportITest extends AbstractStandardReportControllerITest {
 
+    private final PanelService panelService;
+
     @Autowired
-    PanelMembersStatusReportITest(TestRestTemplate template) {
+    PanelMembersStatusReportITest(TestRestTemplate template, PanelService panelService) {
         super(template, PanelMembersStatusReport.class);
+        this.panelService = panelService;
     }
 
     @Override
@@ -50,6 +56,16 @@ class PanelMembersStatusReportITest extends AbstractStandardReportControllerITes
     }
 
 
+
+    @Test
+    void requestingEmpanelmentPreservesProcessedMembersInReport() {
+        assertThat(panelService.requestEmpanel(1, "111111", "415").getEmpanelList()).isEmpty();
+
+        testBuilder()
+            .triggerValid()
+            .responseConsumer(this::verifyAndRemoveReportCreated)
+            .assertEquals(getTypicalResponse());
+    }
 
     @Test
     void positiveCurrentJurorsOnlyFalse() {

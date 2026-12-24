@@ -105,6 +105,28 @@ class CompleteServiceControllerITest extends AbstractIntegrationTest {
     @Sql({"/db/mod/truncate.sql", "/db/CompleteServiceControllerITest_typical.sql"})
     class CompleteService {
         @Test
+        void negativeCompleteOtherCourtsJuror() throws Exception {
+            httpHeaders.set(HttpHeaders.AUTHORIZATION, createJwt("COURT_USER", "416"));
+            RequestEntity<JurorNumberListDto> request = new RequestEntity<>(
+                CompleteServiceJurorNumberListDto.builder()
+                    .completionDate(LocalDate.of(2023, 11, 23))
+                    .jurorNumbers(List.of("641500005"))
+                    .build(), httpHeaders, HttpMethod.PATCH,
+                URI.create(BASE_URL + "/415220901/complete"));
+
+            ResponseEntity<String> response = template.exchange(request, String.class);
+
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+            executeInTransaction(() -> {
+                JurorPool jurorPool =
+                    jurorPoolRepository.findByJurorJurorNumberAndPoolPoolNumber("641500005", "415220901");
+                assertThat(jurorPool.getStatus().getStatus()).isEqualTo(IJurorStatus.RESPONDED);
+                assertThat(jurorPool.getJuror().getCompletionDate()).isNull();
+                assertThat(jurorHistoryRepository.findByJurorNumberOrderById("641500005")).isEmpty();
+            });
+        }
+
+        @Test
         void positiveCompleteTypicalSingle() throws Exception {
             LocalDate completionTime = LocalDate.of(2023, 11, 23);
             final String bureauJwt = createJwt("COURT_USER", "415");

@@ -1381,6 +1381,33 @@ public class DeferralMaintenanceControllerITest extends AbstractIntegrationTest 
         static final String URL = "/api/v1/moj/deferral-maintenance/available-pools/415";
 
         @Test
+        void courtUserPermittedLocation() {
+            httpHeaders.set(HttpHeaders.AUTHORIZATION, createJwt(COURT_USER, OWNER_415));
+            ResponseEntity<String> response = template.exchange(
+                new RequestEntity<>(httpHeaders, GET, URI.create(URL)), String.class);
+
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        }
+
+        @Test
+        void courtUserOtherLocationForbidden() {
+            httpHeaders.set(HttpHeaders.AUTHORIZATION, createJwt(COURT_USER, "416"));
+            ResponseEntity<String> response = template.exchange(
+                new RequestEntity<>(httpHeaders, GET, URI.create(URL)), String.class);
+
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        }
+
+        @Test
+        void courtUserOtherLocationWithJurorForbidden() {
+            httpHeaders.set(HttpHeaders.AUTHORIZATION, createJwt(COURT_USER, "416"));
+            ResponseEntity<String> response = template.exchange(
+                new RequestEntity<>(httpHeaders, GET, URI.create(URL + "/" + JUROR_123456789)), String.class);
+
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        }
+
+        @Test
         void findActivePoolsForCourtLocationNullMaxDate() {
             final String courtJwt = createJwt(BUREAU_USER, OWNER_400);
 

@@ -265,6 +265,71 @@ class PanelControllerITest extends AbstractIntegrationTest {
     }
 
     @Test
+    @Sql({"/db/mod/truncate.sql", "/db/trial/Panel.sql", "/db/trial/EmpanelProcessedMembers.sql"})
+    void requestEmpanelOnlyIncludesUnprocessedMembers() {
+        EmpanelListDto response = requestEmpanelList("T10000001", 2);
+
+        assertThat(response.getTotalJurorsForEmpanel()).isEqualTo(2);
+        assertThat(response.getEmpanelList()).extracting(EmpanelDetailsDto::getJurorNumber)
+            .containsExactlyInAnyOrder("415000027", "415000033");
+        assertThat(response.getEmpanelList()).extracting(EmpanelDetailsDto::getStatus).containsOnly("Panel");
+        assertThat(panelRepository.findByTrialTrialNumberAndTrialCourtLocationLocCode("T10000001", "415"))
+            .hasSize(7);
+    }
+
+    @Test
+    @Sql({"/db/mod/truncate.sql", "/db/trial/Panel.sql"})
+    void returnedJurorOnAnotherPanelDoesNotBlockEmpanelment() {
+        createReproductionPanel("T10000001", 3);
+        JurorDetailRequestDto returnedJuror =
+            new JurorDetailRequestDto("415000001", "FNAME", "LNAME", null);
+        ResponseEntity<Void> returnResponse = restTemplate.exchange(new RequestEntity<>(List.of(returnedJuror),
+            httpHeaders, HttpMethod.POST,
+            URI.create("/api/v1/moj/trial/return-panel?trial_number=T10000001&location_code=415")), Void.class);
+        assertThat(returnResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
+        createReproductionPanel("T10000002", 1);
+
+        assertThat(requestEmpanelList("T10000001", 1).getEmpanelList())
+            .extracting(EmpanelDetailsDto::getJurorNumber)
+            .containsExactlyInAnyOrder("415000002", "415000003");
+        assertThat(requestEmpanelList("T10000002", 1).getEmpanelList())
+            .extracting(EmpanelDetailsDto::getJurorNumber).containsExactly("415000001");
+
+        JurorListRequestDto empanelRequest = new JurorListRequestDto(List.of(
+            new JurorDetailRequestDto("415000002", "FNAME", "LNAME", PanelResult.JUROR),
+            new JurorDetailRequestDto("415000003", "FNAME", "LNAME", PanelResult.NOT_USED)),
+            "T10000001", "415", 1, LocalDate.now());
+        ResponseEntity<PanelListDto[]> empanelResponse = restTemplate.exchange(new RequestEntity<>(empanelRequest,
+            httpHeaders, HttpMethod.POST, URI.create("/api/v1/moj/trial/panel/process-empanelled")),
+            PanelListDto[].class);
+        assertThat(empanelResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(empanelResponse.getBody()).extracting(PanelListDto::getJurorNumber).containsExactly("415000002");
+        assertThat(requestEmpanelList("T10000001", 1).getEmpanelList()).isEmpty();
+
+        Panel returnedPanel = panelRepository
+            .findByTrialTrialNumberAndTrialCourtLocationLocCodeAndJurorJurorNumber(
+                "T10000001", "415", "415000001");
+        assertThat(returnedPanel.getResult()).isEqualTo(PanelResult.RETURNED);
+        assertThat(returnedPanel.isCompleted()).isTrue();
+        assertThat(jurorPoolRepository.findByJurorJurorNumberAndIsActive("415000001", true)
+            .getFirst().getStatus().getStatus())
+            .isEqualTo(3);
+        assertThat(requestEmpanelList("T10000002", 1).getEmpanelList())
+            .extracting(EmpanelDetailsDto::getJurorNumber).containsExactly("415000001");
+
+        empanelRequest.setJurors(List.of(
+            new JurorDetailRequestDto("415000001", "FNAME", "LNAME", PanelResult.NOT_USED)));
+        ResponseEntity<String> staleResponse = restTemplate.exchange(new RequestEntity<>(empanelRequest,
+            httpHeaders, HttpMethod.POST, URI.create("/api/v1/moj/trial/panel/process-empanelled")), String.class);
+        assertBusinessRuleViolation(staleResponse,
+            "Cannot process juror 415000001 - panel member has already been processed",
+            MojException.BusinessRuleViolation.ErrorCode.PANEL_MEMBER_ALREADY_PROCESSED);
+        assertThat(jurorPoolRepository.findByJurorJurorNumberAndIsActive("415000001", true)
+            .getFirst().getStatus().getStatus())
+            .isEqualTo(3);
+    }
+
+    @Test
     @Sql({"/db/mod/truncate.sql", "/db/trial/Panel.sql"})
     void requestEmpanelBureauUser() {
         initHeadersBureau();
@@ -828,6 +893,27 @@ class PanelControllerITest extends AbstractIntegrationTest {
             .isEqualTo(HttpStatus.FORBIDDEN);
     }
 
+
+    private void createReproductionPanel(String trialNumber, int numberRequested) {
+        CreatePanelDto request = new CreatePanelDto();
+        request.setTrialNumber(trialNumber);
+        request.setCourtLocationCode("415");
+        request.setNumberRequested(numberRequested);
+        request.setPoolNumbers(List.of("415231101"));
+        ResponseEntity<PanelListDto[]> response = restTemplate.exchange(new RequestEntity<>(request,
+            httpHeaders, HttpMethod.POST, URI.create("/api/v1/moj/trial/panel/create-panel")), PanelListDto[].class);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).hasSize(numberRequested);
+    }
+
+    private EmpanelListDto requestEmpanelList(String trialNumber, int numberRequested) {
+        ResponseEntity<EmpanelListDto> response = restTemplate.exchange(new RequestEntity<>(httpHeaders,
+            HttpMethod.GET, URI.create("/api/v1/moj/trial/panel/request-empanel?trial_number=" + trialNumber
+                + "&court_location_code=415&number_requested=" + numberRequested)), EmpanelListDto.class);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).isNotNull();
+        return response.getBody();
+    }
 
     private CreatePanelDto makeCreatePanelDto(List<String> poolNumbers) {
         CreatePanelDto dto = new CreatePanelDto();

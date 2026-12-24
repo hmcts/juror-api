@@ -118,26 +118,20 @@ public class StraightThroughProcessorImpl implements StraightThroughProcessor {
             // first name should always have a value
             if (ObjectUtils.isEmpty(jurorDetails.getJuror().getFirstName())
                 || !jurorDetails.getJuror().getFirstName().equalsIgnoreCase(savedDigitalResponse.getFirstName())) {
-                log.debug(
-                    "Firstname does not match: {} - {}",
-                    jurorDetails.getJuror().getFirstName(),
-                    savedDigitalResponse.getFirstName()
-                );
+                log.debug("Firstname does not match for juror {}", jurorDetails.getJuror().getJurorNumber());
                 throw new StraightThroughProcessingServiceException(MESSAGE_FIRSTNAME);
             }
             // last name should always have a value
             if (ObjectUtils.isEmpty(jurorDetails.getJuror().getLastName())
                 || !jurorDetails.getJuror().getLastName().equalsIgnoreCase(savedDigitalResponse.getLastName())) {
-                log.debug("Lastname does not match: {} - {}", jurorDetails.getJuror().getLastName(),
-                    savedDigitalResponse.getLastName());
+                log.debug("Lastname does not match for juror {}", jurorDetails.getJuror().getJurorNumber());
                 throw new StraightThroughProcessingServiceException(MESSAGE_LASTNAME);
             }
 
             // JDB-126 b. the postcode must be the same in the Juror response as it is on the Juror application
             if (ObjectUtils.isEmpty(jurorDetails.getJuror().getPostcode())
                 || !jurorDetails.getJuror().getPostcode().equalsIgnoreCase(savedDigitalResponse.getPostcode())) {
-                log.debug("Postcode does not match: {} - {}", jurorDetails.getJuror().getPostcode(),
-                    savedDigitalResponse.getPostcode());
+                log.debug("Postcode does not match for juror {}", jurorDetails.getJuror().getJurorNumber());
                 throw new StraightThroughProcessingServiceException(MESSAGE_POSTCODE);
             }
 

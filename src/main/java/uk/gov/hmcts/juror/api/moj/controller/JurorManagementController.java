@@ -131,6 +131,7 @@ public class JurorManagementController {
     }
 
     @PutMapping("/mark-as-absent")
+    @IsCourtUser
     @Operation(description = "Mark juror as absent")
     public ResponseEntity<Void> markJurorAsAbsent(
         @Parameter(hidden = true) @AuthenticationPrincipal BureauJwtPayload payload,

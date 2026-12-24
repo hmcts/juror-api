@@ -38,6 +38,7 @@ public class AppSettingServiceImpl implements AppSettingService {
     private static final String SMART_SURVEY_SUMMONS_RESPONSE_EXPORT_NAME = "SMART_SURVEY_SUMMONS_RESPONSE_EXPORT_NAME";
     private static final String NOTIFY_ER_REMINDER = "NOTIFY_ER_REMINDER";
     private static final String NOTIFY_ER_INITIAL = "NOTIFY_ER_INITIAL";
+    private static final String NOTIFY_ER_INVITE = "NOTIFY_ER_INVITE";
     private static final String WE_ARE_GROUP_CONTACT_INFORMATION_TEMPLATE_ID =
         "WE_ARE_GROUP_CONTACT_INFORMATION_TEMPLATE_ID";
     private static final String WE_ARE_GROUP_REFERRAL_CONFIRMED_TEMPLATE_ID =
@@ -207,6 +208,11 @@ public class AppSettingServiceImpl implements AppSettingService {
         }
         log.warn("Notify ER Initial  Template ID not found in APP_SETTING table!");
         return null;
+    }
+
+    @Override
+    public String getNotifyErInviteTemplateId() {
+        return appSettingRepository.findById(NOTIFY_ER_INVITE).map(AppSetting::getValue).orElse(null);
     }
 
     @Override
