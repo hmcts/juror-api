@@ -13,6 +13,7 @@ import uk.gov.hmcts.juror.api.juror.domain.WelshCourtLocation;
 import uk.gov.hmcts.juror.api.juror.notify.EmailNotification;
 import uk.gov.hmcts.juror.api.juror.notify.EmailNotificationReceipt;
 import uk.gov.hmcts.juror.api.juror.notify.NotifyAdapter;
+import uk.gov.hmcts.juror.api.juror.notify.NotifyApiException;
 import uk.gov.hmcts.juror.api.juror.notify.SmsNotification;
 import uk.gov.hmcts.juror.api.moj.domain.Juror;
 import uk.gov.hmcts.juror.api.moj.domain.JurorPool;
@@ -28,6 +29,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
@@ -266,5 +268,123 @@ public class JurorCommsNotificationServiceImplTest {
             .containsEntry("COURT", "PRESTON")
         ;
         verifyNoInteractions(mockNotifyAdapter);
+    }
+
+    @Test
+    public void sendJurorComms_notifyFailure_preservesCause() {
+        stubMappedPayload();
+        NotifyApiException failure = new NotifyApiException("Notify unavailable");
+        given(mockNotifyAdapter.sendCommsEmail(any(EmailNotification.class))).willThrow(failure);
+
+        assertThatThrownBy(() ->
+            service.sendJurorComms(pool, JurorCommsNotifyTemplateType.COMMS, null, null, false))
+            .isInstanceOf(JurorCommsNotificationServiceException.class)
+            .hasMessage("notifyApiAdapter failed to send")
+            .hasCause(failure);
+    }
+
+    @Test
+    public void sendJurorCommsSms_notifyFailure_preservesCause() {
+        stubMappedPayload();
+        NotifyApiException failure = new NotifyApiException("Notify unavailable");
+        given(mockNotifyAdapter.sendCommsSms(any(SmsNotification.class))).willThrow(failure);
+
+        assertThatThrownBy(() ->
+            service.sendJurorCommsSms(pool, JurorCommsNotifyTemplateType.SENT_TO_COURT, null, null, true))
+            .isInstanceOf(JurorCommsNotificationServiceException.class)
+            .hasMessage("notifyApiAdapter failed to send SMS")
+            .hasCause(failure);
+    }
+
+    @Test
+    public void sendJurorEmailComms_notifyFailure_preservesCause() {
+        stubMappedPayload();
+        NotifyApiException failure = new NotifyApiException("Notify unavailable");
+        given(mockNotifyAdapter.sendCommsEmail(any(EmailNotification.class))).willThrow(failure);
+
+        assertThatThrownBy(() -> service.sendJurorEmailComms(pool, "DIGITAL_DEF_GRANTED_ENG"))
+            .isInstanceOf(JurorCommsNotificationServiceException.class)
+            .hasMessage("notifyApiAdapter failed to send")
+            .hasCause(failure);
+    }
+
+    @Test
+    public void sendJurorComms_unexpectedFailure_doesNotPropagate() {
+        stubMappedPayload();
+        given(mockNotifyAdapter.sendCommsEmail(any(EmailNotification.class)))
+            .willThrow(new IllegalStateException("Unexpected adapter failure"));
+
+        assertThatCode(() ->
+            service.sendJurorComms(pool, JurorCommsNotifyTemplateType.COMMS, null, null, false))
+            .doesNotThrowAnyException();
+
+        verify(mockNotifyAdapter).sendCommsEmail(any(EmailNotification.class));
+    }
+
+    @Test
+    public void sendJurorCommsSms_unexpectedFailure_doesNotPropagate() {
+        stubMappedPayload();
+        given(mockNotifyAdapter.sendCommsSms(any(SmsNotification.class)))
+            .willThrow(new IllegalStateException("Unexpected adapter failure"));
+
+        assertThatCode(() ->
+            service.sendJurorCommsSms(pool, JurorCommsNotifyTemplateType.SENT_TO_COURT, null, null, true))
+            .doesNotThrowAnyException();
+
+        verify(mockNotifyAdapter).sendCommsSms(any(SmsNotification.class));
+    }
+
+    @Test
+    public void sendJurorEmailComms_unexpectedFailure_preservesCause() {
+        stubMappedPayload();
+        IllegalStateException failure = new IllegalStateException("Unexpected adapter failure");
+        given(mockNotifyAdapter.sendCommsEmail(any(EmailNotification.class))).willThrow(failure);
+
+        assertThatThrownBy(() -> service.sendJurorEmailComms(pool, "DIGITAL_DEF_GRANTED_ENG"))
+            .isInstanceOf(JurorCommsNotificationServiceException.class)
+            .hasMessage("Unexpected adapter failure")
+            .hasCause(failure);
+    }
+
+    @Test
+    public void sendJurorEmailComms_serviceFailure_rethrowsSameException() {
+        stubMappedPayload();
+        JurorCommsNotificationServiceException failure =
+            new JurorCommsNotificationServiceException("Send failed");
+        given(mockNotifyAdapter.sendCommsEmail(any(EmailNotification.class))).willThrow(failure);
+
+        assertThatThrownBy(() -> service.sendJurorEmailComms(pool, "DIGITAL_DEF_GRANTED_ENG"))
+            .isSameAs(failure);
+    }
+
+    @Test
+    public void sendJurorComms_notifyReturnsNull_doesNotPropagate() {
+        stubMappedPayload();
+        given(mockNotifyAdapter.sendCommsEmail(any(EmailNotification.class))).willReturn(null);
+
+        assertThatCode(() ->
+            service.sendJurorComms(pool, JurorCommsNotifyTemplateType.COMMS, null, null, false))
+            .doesNotThrowAnyException();
+
+        verify(mockNotifyAdapter).sendCommsEmail(any(EmailNotification.class));
+    }
+
+    @Test
+    public void sendJurorCommsSms_notifyReturnsNull_doesNotPropagate() {
+        stubMappedPayload();
+        given(mockNotifyAdapter.sendCommsSms(any(SmsNotification.class))).willReturn(null);
+
+        assertThatCode(() ->
+            service.sendJurorCommsSms(pool, JurorCommsNotifyTemplateType.SENT_TO_COURT, null, null, true))
+            .doesNotThrowAnyException();
+
+        verify(mockNotifyAdapter).sendCommsSms(any(SmsNotification.class));
+    }
+
+    private void stubMappedPayload() {
+        given(notifyTemplateMappingRepository.findByTemplateName(anyString()))
+            .willReturn(notifyCommsTemplateMapping);
+        given(jurorCommsNotifyPayLoadService.generatePayLoadData(notifyTemplateId.toString(), pool))
+            .willReturn(payLoad);
     }
 }

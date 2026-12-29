@@ -14,10 +14,15 @@ public final class NotifyUtil {
             || doesMessageContain(e, "InvalidPhoneError");
     }
     
-    @SuppressWarnings("PMD.ShortVariable")
-    public static boolean isInvalidEmailAddressError(Throwable e) {
-        return doesMessageContain(e, "email_address is a required property")
-            || doesMessageContain(e, "InvalidEmailAddressError");
+    public static boolean isInvalidEmailAddressError(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (doesMessageContain(cause, "email_address is a required property")
+                || doesMessageContain(cause, "InvalidEmailAddressError")
+                || doesMessageContain(cause, "email_address Not a valid email address")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @SuppressWarnings("PMD.ShortVariable")

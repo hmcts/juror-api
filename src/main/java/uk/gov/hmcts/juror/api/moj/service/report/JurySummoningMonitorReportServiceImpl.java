@@ -139,6 +139,7 @@ public class JurySummoningMonitorReportServiceImpl implements JurySummoningMonit
         response.setDeferredByCourt(Integer.parseInt(result.get(38)));
         response.setPersonalEngagement(Integer.parseInt(result.get(39)));
         // result.get(40) is not used - not listed above
+        response.setSocialEngagement(Integer.parseInt(result.get(44)));
         // end of excusal reasons
 
         response.setExcused(response.getTotalExcused());
