@@ -20,6 +20,7 @@ import uk.gov.hmcts.juror.api.jurorer.domain.Deadline;
 import uk.gov.hmcts.juror.api.jurorer.domain.LaUser;
 import uk.gov.hmcts.juror.api.jurorer.domain.LocalAuthority;
 import uk.gov.hmcts.juror.api.jurorer.domain.ReminderHistory;
+import uk.gov.hmcts.juror.api.jurorer.enumeration.LaEmailNotificationType;
 import uk.gov.hmcts.juror.api.jurorer.repository.DeadlineRepository;
 import uk.gov.hmcts.juror.api.jurorer.repository.LaUserRepository;
 import uk.gov.hmcts.juror.api.jurorer.repository.LocalAuthorityRepository;
@@ -66,12 +67,11 @@ class LaNotificationServiceImplTest {
     private LaNotificationServiceImpl service;
 
     @ParameterizedTest
-    @CsvSource({"09:00, 2026-04-30, Morning, 30/04/2026", "12:00,, Afternoon, N/A"})
-    void notifiesActiveUsersAndRecordsWhoReceivedTheReminder(LocalTime now, LocalDate deadline,
-                                                            String greeting, String dateText) {
+    @CsvSource({"09:00, Morning", "12:00, Afternoon"})
+    void notifiesActiveUsersAndRecordsWhoReceivedTheReminder(LocalTime now, String greeting) {
         when(settings.getNotifyErReminderTemplateId()).thenReturn(TEMPLATE);
         givenAuthority("001", List.of(user(RECIPIENT, true), user("inactive@example.test", false)));
-        when(deadlines.getCurrentDeadline()).thenReturn(Optional.of(Deadline.builder().deadlineDate(deadline).build()));
+        givenCurrentDeadline();
 
         try (MockedStatic<SecurityUtil> security = staffLogin();
              MockedStatic<LocalTime> time = mockStatic(LocalTime.class, CALLS_REAL_METHODS)) {
@@ -88,8 +88,8 @@ class LaNotificationServiceImplTest {
         verify(notify).sendCommsEmail(email.capture());
         assertThat(email.getValue().getTemplateId()).isEqualTo(TEMPLATE);
         assertThat(email.getValue().getRecipientEmail()).isEqualTo(RECIPIENT);
-        assertThat(email.getValue().getReferenceNumber()).isEqualTo("LA_REMINDER_" + RECIPIENT);
-        assertThat(email.getValue().getPayload()).containsEntry("DEADLINEDATE", dateText)
+        assertThat(email.getValue().getReferenceNumber()).isEqualTo("LA_REMINDER_EMAIL_" + RECIPIENT);
+        assertThat(email.getValue().getPayload()).containsEntry("DEADLINEDATE", "30/04/2026")
             .containsEntry("GREETING", greeting);
 
         ArgumentCaptor<ReminderHistory> reminder = ArgumentCaptor.forClass(ReminderHistory.class);
@@ -102,6 +102,7 @@ class LaNotificationServiceImplTest {
     @Test
     void reportsDifferentFailureReasonsAndContinuesAfterAFailedAuthority() {
         when(settings.getNotifyErReminderTemplateId()).thenReturn(TEMPLATE);
+        givenCurrentDeadline();
         when(authorities.findById("002")).thenReturn(Optional.empty());
         when(authorities.findById("003")).thenThrow(new IllegalStateException("failed lookup"));
         givenAuthority("004", List.of());
@@ -138,8 +139,24 @@ class LaNotificationServiceImplTest {
 
         assertThatIllegalStateException()
             .isThrownBy(() -> service.sendNotificationsToLocalAuthorities(request("001")))
-            .withMessageContaining("NOTIFY_ER_REMINDER");
+            .withMessageContaining("Notify template ID for REMINDER_EMAIL");
+        verifyNoInteractions(deadlines, authorities, users, notify, history);
+    }
+
+    @Test
+    void failsBeforeSendingWhenTheDeadlineDateIsMissing() {
+        when(settings.getNotifyErReminderTemplateId()).thenReturn(TEMPLATE);
+        when(deadlines.getCurrentDeadline()).thenReturn(Optional.of(Deadline.builder().build()));
+
+        assertThatIllegalStateException()
+            .isThrownBy(() -> service.sendNotificationsToLocalAuthorities(request("001")))
+            .withMessageContaining("Current deadline has no deadline_date");
         verifyNoInteractions(authorities, users, notify, history);
+    }
+
+    private void givenCurrentDeadline() {
+        Deadline deadline = Deadline.builder().deadlineDate(LocalDate.of(2026, 4, 30)).build();
+        when(deadlines.getCurrentDeadline()).thenReturn(Optional.of(deadline));
     }
 
     private void givenAuthority(String code, List<LaUser> recipients) {
@@ -153,7 +170,7 @@ class LaNotificationServiceImplTest {
     }
 
     private static LaNotificationRequestDto request(String... codes) {
-        return new LaNotificationRequestDto(List.of(codes));
+        return new LaNotificationRequestDto(List.of(codes), LaEmailNotificationType.REMINDER_EMAIL);
     }
 
     private static MockedStatic<SecurityUtil> staffLogin() {

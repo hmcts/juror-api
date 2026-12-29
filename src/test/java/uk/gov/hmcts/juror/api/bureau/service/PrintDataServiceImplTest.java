@@ -285,7 +285,7 @@ class PrintDataServiceImplTest {
 
     @Test
     void reprintsTheLatestInformationRequestWithANewHeaderAndKeepsTheExistingPayload() {
-        JurorPool pool = LetterTestUtils.testJurorPool(LocalDate.of(2026, 3, 2));
+        JurorPool pool = LetterTestUtils.createJurorPool(LocalDate.of(2026, 3, 2));
         String details = "01 January 2025   Information requested for the juror";
         BulkPrintData latest = BulkPrintData.builder().jurorNo(pool.getJurorNumber())
             .extractedFlag(true).formAttribute(formAttribute).detailRec(details).build();
@@ -308,7 +308,7 @@ class PrintDataServiceImplTest {
 
     @Test
     void rejectsAReprintWhenThereIsNoPriorInformationRequest() {
-        JurorPool pool = LetterTestUtils.testJurorPool(LocalDate.of(2026, 3, 2));
+        JurorPool pool = LetterTestUtils.createJurorPool(LocalDate.of(2026, 3, 2));
 
         assertThatExceptionOfType(MojException.InternalServerError.class)
             .isThrownBy(() -> printDataService.reprintRequestInfoLetter(pool))
@@ -318,7 +318,7 @@ class PrintDataServiceImplTest {
 
     @Test
     void removesOnlyTodaysQueuedLettersWithTheRequestedForms() {
-        JurorPool pool = LetterTestUtils.testJurorPool(LocalDate.of(2026, 3, 2));
+        JurorPool pool = LetterTestUtils.createJurorPool(LocalDate.of(2026, 3, 2));
         List<BulkPrintData> queued = List.of(BulkPrintData.builder().jurorNo(pool.getJurorNumber()).build());
         when(bulkPrintDataRepository.findByJurorNoAndCreationDateAndFormAttributeFormTypeIn(
             pool.getJurorNumber(), LocalDate.now(), List.of(FormCode.ENG_DBD_SUMMONS.getCode())))
