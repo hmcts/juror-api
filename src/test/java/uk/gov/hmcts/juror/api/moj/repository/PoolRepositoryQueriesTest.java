@@ -13,6 +13,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -41,8 +42,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.startsWith;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -190,13 +193,20 @@ class PoolRepositoryQueriesTest {
         when(resultQuery.getResultStream()).thenReturn(Stream.of(pool(POOL_NUMBER, START, 12)));
 
         assertThat(poolRepository.isActive(POOL_NUMBER)).isTrue();
+        assertThat(statement()).contains("poolRequest.newRequest =");
+
+        Query commentDelete = mock(Query.class);
+        Query poolDelete = mock(Query.class);
+        when(entityManager.createQuery(startsWith("delete from PoolComment "))).thenReturn(commentDelete);
+        when(entityManager.createQuery(startsWith("delete from PoolRequest "))).thenReturn(poolDelete);
+
         poolRepository.deletePoolRequestByPoolNumber(POOL_NUMBER);
 
-        ArgumentCaptor<String> statements = ArgumentCaptor.forClass(String.class);
-        verify(entityManager, times(3)).createQuery(statements.capture());
-        assertThat(statements.getAllValues().getFirst()).contains("poolRequest.newRequest =");
-        assertThat(statements.getAllValues().get(1)).contains("delete from PoolComment");
-        assertThat(statements.getAllValues().getLast()).contains("delete from PoolRequest");
+        InOrder deletions = inOrder(commentDelete, poolDelete);
+        deletions.verify(commentDelete).setParameter(anyInt(), eq(POOL_NUMBER));
+        deletions.verify(commentDelete).executeUpdate();
+        deletions.verify(poolDelete).setParameter(anyInt(), eq(POOL_NUMBER));
+        deletions.verify(poolDelete).executeUpdate();
     }
 
     @ParameterizedTest

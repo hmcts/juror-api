@@ -7,8 +7,11 @@ import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.Query;
 import org.hibernate.envers.AuditReader;
 import org.hibernate.envers.AuditReaderFactory;
+import org.hibernate.envers.query.AuditEntity;
 import org.hibernate.envers.query.AuditQuery;
 import org.hibernate.envers.query.AuditQueryCreator;
+import org.hibernate.envers.query.criteria.AuditCriterion;
+import org.hibernate.envers.query.criteria.AuditProperty;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -42,7 +45,6 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -197,19 +199,27 @@ class IAppearanceRepositoryImplTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"true, true", "false, false"})
-    void countsConfirmedRecordsAccordingToTheAttendanceAndTrialFlags(boolean nonAttendance, boolean onTrial) {
+    @CsvSource({"true, true", "true, false", "false, true", "false, false"})
+    void countsConfirmedRecordsAccordingToTheAttendanceAndTrialFlags(boolean includeNonAttendance,
+                                                                    boolean includeOnTrial) {
         when(query.getSingleResult()).thenReturn(12L);
 
-        assertThat(repository.getConfirmedAttendanceCountAtCourt(COURT, ATTENDANCE, nonAttendance, onTrial))
+        assertThat(repository.getConfirmedAttendanceCountAtCourt(COURT, ATTENDANCE, includeNonAttendance,
+            includeOnTrial))
             .isEqualTo(12);
 
         String jpql = generatedQuery();
         assertThat(jpql).contains("appearance.noShow is null", "appearance.appearanceStage in");
-        if (nonAttendance) {
-            assertThat(jpql).contains("or appearance.nonAttendanceDay =").doesNotContain("appearance.satOnJury");
+        if (includeNonAttendance) {
+            assertThat(jpql).contains("or appearance.nonAttendanceDay =")
+                .doesNotContain("appearance.nonAttendanceDay is null");
         } else {
-            assertThat(jpql).contains("appearance.nonAttendanceDay is null", "appearance.satOnJury is null");
+            assertThat(jpql).contains("appearance.nonAttendanceDay is null or appearance.nonAttendanceDay =");
+        }
+        if (includeOnTrial) {
+            assertThat(jpql).doesNotContain("appearance.trialNumber", "appearance.satOnJury");
+        } else {
+            assertThat(jpql).contains("appearance.trialNumber is null", "appearance.satOnJury is null");
         }
     }
 
@@ -275,8 +285,9 @@ class IAppearanceRepositoryImplTest {
         verify(query).setParameter(anyInt(), eq(JUROR));
     }
 
-    @Test
-    void readsTheAppearanceFromTheSpecifiedFinancialAuditRevision() {
+    @ParameterizedTest
+    @CsvSource({"3, 128", "4, 256"})
+    void readsTheAppearanceFromTheSpecifiedFinancialAuditRevision(long appearanceVersion, long financialAuditId) {
         AuditReader reader = mock(AuditReader.class);
         AuditQueryCreator creator = mock(AuditQueryCreator.class);
         AuditQuery revision = mock(AuditQuery.class, RETURNS_SELF);
@@ -285,14 +296,32 @@ class IAppearanceRepositoryImplTest {
         when(creator.forRevisionsOfEntity(Appearance.class, true, false)).thenReturn(revision);
         when(revision.getSingleResult()).thenReturn(appearance);
 
-        try (MockedStatic<AuditReaderFactory> factory = mockStatic(AuditReaderFactory.class)) {
+        try (MockedStatic<AuditReaderFactory> factory = mockStatic(AuditReaderFactory.class);
+             MockedStatic<AuditEntity> auditEntity = mockStatic(AuditEntity.class)) {
             factory.when(() -> AuditReaderFactory.get(entityManager)).thenReturn(reader);
+            List<AuditCriterion> expectedCriteria = List.of(
+                givenAuditCriterion(auditEntity, "jurorNumber", JUROR),
+                givenAuditCriterion(auditEntity, "locCode", COURT),
+                givenAuditCriterion(auditEntity, "attendanceDate", ATTENDANCE),
+                givenAuditCriterion(auditEntity, "version", appearanceVersion),
+                givenAuditCriterion(auditEntity, "financialAudit", financialAuditId));
 
             assertThat(repository.findByJurorNumberAndLocCodeAndAttendanceDateAndVersionAndFinancialAudit(
-                JUROR, COURT, ATTENDANCE, 3L, 128L)).containsSame(appearance);
-        }
+                JUROR, COURT, ATTENDANCE, appearanceVersion, financialAuditId)).containsSame(appearance);
 
-        verify(revision, times(5)).add(any());
+            ArgumentCaptor<AuditCriterion> criteria = ArgumentCaptor.forClass(AuditCriterion.class);
+            verify(revision, times(expectedCriteria.size())).add(criteria.capture());
+            assertThat(criteria.getAllValues()).containsExactlyInAnyOrderElementsOf(expectedCriteria);
+        }
+    }
+
+    private static AuditCriterion givenAuditCriterion(MockedStatic<AuditEntity> auditEntity, String propertyName,
+                                                     Object value) {
+        AuditProperty<Object> property = mock();
+        AuditCriterion criterion = mock(AuditCriterion.class);
+        auditEntity.when(() -> AuditEntity.property(propertyName)).thenReturn(property);
+        when(property.eq(value)).thenReturn(criterion);
+        return criterion;
     }
 
     @Test
