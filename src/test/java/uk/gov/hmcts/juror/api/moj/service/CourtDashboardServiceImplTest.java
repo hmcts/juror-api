@@ -1,7 +1,10 @@
 package uk.gov.hmcts.juror.api.moj.service;
 
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -12,6 +15,8 @@ import uk.gov.hmcts.juror.api.TestUtils;
 import uk.gov.hmcts.juror.api.moj.controller.courtdashboard.CourtAdminInfoDto;
 import uk.gov.hmcts.juror.api.moj.controller.courtdashboard.CourtAttendanceInfoDto;
 import uk.gov.hmcts.juror.api.moj.controller.courtdashboard.CourtNotificationInfoDto;
+import uk.gov.hmcts.juror.api.moj.controller.reports.response.DailyUtilisationReportJurorsResponse;
+import uk.gov.hmcts.juror.api.moj.controller.reports.response.DailyUtilisationReportResponse;
 import uk.gov.hmcts.juror.api.moj.controller.response.PendingJurorsResponseDto;
 import uk.gov.hmcts.juror.api.moj.domain.PendingJurorStatus;
 import uk.gov.hmcts.juror.api.moj.domain.Role;
@@ -20,10 +25,13 @@ import uk.gov.hmcts.juror.api.moj.repository.UtilisationStatsRepository;
 import uk.gov.hmcts.juror.api.moj.service.jurormanagement.JurorAppearanceService;
 import uk.gov.hmcts.juror.api.moj.service.report.UtilisationReportService;
 import uk.gov.hmcts.juror.api.moj.service.summonsmanagement.JurorResponseService;
+import uk.gov.hmcts.juror.api.moj.service.trial.PanelService;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -37,6 +45,7 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 @ExtendWith({SpringExtension.class, MockitoExtension.class})
 @MockitoSettings(strictness = Strictness.LENIENT)
+@SuppressWarnings("PMD.ExcessiveImports")
 class CourtDashboardServiceImplTest {
 
 
@@ -53,11 +62,19 @@ class CourtDashboardServiceImplTest {
     @Mock
     private UtilisationReportService utilisationReportService;
 
+    @Mock
+    private PanelService panelService;
+
     private static final String LOC_CODE = "415";
 
 
     @InjectMocks
     private CourtDashboardServiceImpl courtDashboardService;
+
+    @AfterAll
+    static void clearCourtUser() {
+        TestUtils.afterAll();
+    }
 
     @Test
     void positiveGetCourtNotificationsSjo() {
@@ -151,4 +168,49 @@ class CourtDashboardServiceImplTest {
 
     }
 
+
+    @ParameterizedTest
+    @CsvSource({"0, 2", "3, 0"})
+    void deduplicatesExpectedJurorsAndSeparatesTodayFromThePreviousSevenDays(int checkedOut, int expectedWaiting) {
+        LocalDate today = LocalDate.now();
+        final DailyUtilisationReportResponse utilisation = new DailyUtilisationReportResponse(Map.of());
+        DailyUtilisationReportResponse.TableData.Week week = new DailyUtilisationReportResponse.TableData.Week();
+        week.setDays(new ArrayList<>());
+        week.getDays().add(DailyUtilisationReportResponse.TableData.Week.Day.builder()
+            .date(today.minusDays(1)).jurorWorkingDays(12).attendanceDays(8).sittingDays(4).build());
+        week.getDays().add(DailyUtilisationReportResponse.TableData.Week.Day.builder()
+            .date(today).jurorWorkingDays(100).attendanceDays(90).sittingDays(1).build());
+        utilisation.getTableData().getWeeks().add(week);
+
+        DailyUtilisationReportJurorsResponse jurors = new DailyUtilisationReportJurorsResponse(Map.of());
+        jurors.getTableData().getJurors().add(DailyUtilisationReportJurorsResponse.TableData.Juror.builder()
+            .juror("123456781").build());
+        jurors.getTableData().getJurors().add(DailyUtilisationReportJurorsResponse.TableData.Juror.builder()
+            .juror("123456783").build());
+        doReturn(utilisation).when(utilisationReportService).viewDailyUtilisationReport(LOC_CODE,
+            today.minusDays(7), today);
+        doReturn(jurors).when(utilisationReportService).viewDailyUtilisationJurors(LOC_CODE, today);
+        doReturn(new ArrayList<>(List.of("123456781", "123456782", "123456784", "123456785", "123456786")))
+            .when(appearanceService).getExpectedJurorsAtCourt(LOC_CODE, today);
+        doReturn(List.of("123456781", "123456787")).when(appearanceService)
+            .getCompletedJurorsAtCourt(LOC_CODE, today);
+        doReturn(3).when(appearanceService).getAbsentCountAtCourt(LOC_CODE, today.minusDays(7), today.minusDays(1));
+        doReturn(1).when(appearanceService).getAbsentCountAtCourt(LOC_CODE, today, today);
+        doReturn(1).when(appearanceService).getCountCheckedInJurors(LOC_CODE, today);
+        doReturn(checkedOut).when(appearanceService).getCountCheckedOutJurors(LOC_CODE, today);
+        doReturn(1).when(appearanceService).getConfirmedAttendanceCountAtCourt(LOC_CODE, today, true, false);
+        doReturn(1).when(panelService).getCountPanelledJurors(LOC_CODE);
+        doReturn(3).when(jurorPoolService).getCountOfJurorsOnCallAtCourt(LOC_CODE);
+
+        CourtAttendanceInfoDto stats = courtDashboardService.getCourtAttendanceInfo(LOC_CODE);
+
+        assertThat(stats.getJurorsOnCall()).isEqualTo(3);
+        assertThat(stats.getAttendanceStatsToday().getExpected()).isEqualTo(7);
+        assertThat(stats.getAttendanceStatsToday().getOnTrials()).isEqualTo(2);
+        assertThat(stats.getAttendanceStatsToday().getNotCheckedIn()).isEqualTo(expectedWaiting);
+        assertThat(stats.getAttendanceStatsLastSevenDays().getExpected()).isEqualTo(12);
+        assertThat(stats.getAttendanceStatsLastSevenDays().getAttended()).isEqualTo(8);
+        assertThat(stats.getAttendanceStatsLastSevenDays().getOnTrials()).isEqualTo(4);
+        assertThat(stats.getAttendanceStatsLastSevenDays().getAbsent()).isEqualTo(3);
+    }
 }

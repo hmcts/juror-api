@@ -1,5 +1,6 @@
 package uk.gov.hmcts.juror.api.moj.service;
 
+import com.querydsl.core.types.Projections;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.ArgumentCaptor;
@@ -7,14 +8,18 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnitRunner;
+import org.springframework.security.core.context.SecurityContextHolder;
+import uk.gov.hmcts.juror.api.TestUtils;
 import uk.gov.hmcts.juror.api.config.bureau.BureauJwtPayload;
 import uk.gov.hmcts.juror.api.juror.domain.CourtLocation;
 import uk.gov.hmcts.juror.api.juror.domain.Holidays;
 import uk.gov.hmcts.juror.api.juror.domain.HolidaysRepository;
 import uk.gov.hmcts.juror.api.moj.controller.request.PoolRequestDto;
+import uk.gov.hmcts.juror.api.moj.controller.response.PoolsAtCourtLocationListDto;
 import uk.gov.hmcts.juror.api.moj.domain.DayType;
 import uk.gov.hmcts.juror.api.moj.domain.PoolRequest;
 import uk.gov.hmcts.juror.api.moj.domain.PoolType;
+import uk.gov.hmcts.juror.api.moj.domain.QPoolRequest;
 import uk.gov.hmcts.juror.api.moj.exception.MojException;
 import uk.gov.hmcts.juror.api.moj.exception.PoolRequestException;
 import uk.gov.hmcts.juror.api.moj.repository.CourtLocationRepository;
@@ -24,15 +29,18 @@ import uk.gov.hmcts.juror.api.moj.repository.PoolRequestRepository;
 import uk.gov.hmcts.juror.api.moj.repository.PoolTypeRepository;
 import uk.gov.hmcts.juror.api.moj.service.deferralmaintenance.ManageDeferralsService;
 
+import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 @RunWith(MockitoJUnitRunner.Silent.class)
+@SuppressWarnings({"PMD.TooManyMethods", "PMD.ExcessiveImports"})
 public class PoolRequestServiceTest {
 
     @Mock
@@ -462,4 +470,70 @@ public class PoolRequestServiceTest {
             .build();
     }
 
+
+    @Test
+    public void mapsActiveAndAllActivePoolAttendanceCounts() throws SQLException {
+        String courtCode = "415";
+        CourtLocation court = new CourtLocation();
+        court.setLocCode(courtCode);
+        court.setOwner(courtCode);
+        Mockito.when(courtLocationRepository.findById(courtCode)).thenReturn(Optional.of(court));
+        Mockito.when(poolRequestRepository.findPoolsByCourtLocation(courtCode)).thenReturn(
+            List.of("415260301,24,4,6,3,0,Crown,2026-03-09"));
+        Mockito.when(poolRequestRepository.findAllPoolsByCourtLocation(courtCode)).thenReturn(
+            List.of("415260302,12,null,3,null,0,Crown,2026-03-16"));
+        TestUtils.setUpMockAuthentication(courtCode, "test-officer", "1", List.of(courtCode));
+        try {
+            PoolsAtCourtLocationListDto active = poolRequestService.getActivePoolsAtCourtLocation(courtCode);
+            assertThat(active.getData()).singleElement().satisfies(pool -> {
+                assertThat(pool.getPoolNumber()).isEqualTo("415260301");
+                assertThat(pool.getTotalJurors()).isEqualTo(30);
+                assertThat(pool.getJurorsInAttendance()).isEqualTo(4);
+                assertThat(pool.getJurorsOnTrials()).isEqualTo(3);
+                assertThat(pool.getOtherJurors()).isEqualTo(20);
+            });
+            PoolsAtCourtLocationListDto all = poolRequestService.getAllActivePoolsAtCourtLocation(courtCode);
+            assertThat(all.getData()).singleElement().satisfies(pool -> {
+                assertThat(pool.getPoolNumber()).isEqualTo("415260302");
+                assertThat(pool.getJurorsInAttendance()).isZero();
+                assertThat(pool.getJurorsOnTrials()).isZero();
+                assertThat(pool.getTotalJurors()).isEqualTo(15);
+                assertThat(pool.getServiceStartDate()).isEqualTo(LocalDate.of(2026, 3, 16));
+            });
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Test
+    public void reportsAnInternalErrorWhenTheActivePoolsCannotBeRead() throws SQLException {
+        String courtCode = "415";
+        CourtLocation court = new CourtLocation();
+        court.setLocCode(courtCode);
+        court.setOwner(courtCode);
+        Mockito.when(courtLocationRepository.findById(courtCode)).thenReturn(Optional.of(court));
+        Mockito.when(poolRequestRepository.findPoolsByCourtLocation(courtCode))
+            .thenThrow(new SQLException("database unavailable"));
+        TestUtils.setUpMockAuthentication(courtCode, "test-officer", "1", List.of(courtCode));
+        try {
+            assertThatExceptionOfType(MojException.InternalServerError.class)
+                .isThrownBy(() -> poolRequestService.getActivePoolsAtCourtLocation(courtCode))
+                .withMessage("Error retrieving pools at court location 415");
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Test
+    public void mapsPoolPrefixResultsToPoolNumbersAndAttendanceDates() {
+        LocalDate attendance = LocalDate.of(2026, 3, 2);
+        QPoolRequest pool = QPoolRequest.poolRequest;
+        Mockito.when(poolRequestRepository.findAllPoolNumbersByPoolNumberPrefix("4152603")).thenReturn(List.of(
+            Projections.tuple(pool.poolNumber, pool.returnDate).newInstance("415260301", attendance)));
+
+        assertThat(poolRequestService.getPoolNumbers("4152603").getData()).singleElement().satisfies(result -> {
+            assertThat(result.getPoolNumber()).isEqualTo("415260301");
+            assertThat(result.getAttendanceDate()).isEqualTo(attendance);
+        });
+    }
 }

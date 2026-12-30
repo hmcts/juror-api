@@ -1,5 +1,6 @@
 package uk.gov.hmcts.juror.api.moj.service;
 
+import com.querydsl.core.Tuple;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -33,6 +34,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.assertj.core.api.AssertionsForClassTypes.withinPercentage;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -40,6 +42,7 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith({SpringExtension.class, MockitoExtension.class})
 @MockitoSettings(strictness = Strictness.LENIENT)
+@SuppressWarnings({"PMD.ExcessiveImports", "PMD.CouplingBetweenObjects", "PMD.TooManyMethods"})
 class ManagementDashboardServiceImplTest {
 
     @Mock
@@ -231,4 +234,44 @@ class ManagementDashboardServiceImplTest {
         SecurityContextHolder.setContext(securityContext);
     }
 
+
+    @Test
+    void reportsChangesToBothTransportLimitsAndSkipsUnchangedRevisions() {
+        when(courtLocationRepository.getRecentlyUpdatedRecords()).thenReturn(List.of("415", "415", "416"));
+        when(courtLocationRepository.getCourtRevisionsByLocCodes(List.of("415", "416"))).thenReturn(List.of(
+            "415,15.00,25.00,first-officer,9,Example Court",
+            "unreadable audit row",
+            "415,10.00,20.00,first-officer,7,Example Court",
+            "415,10.00,20.00,first-officer,6,Example Court",
+            "416,12.00,40.00,second-officer,11,Second Court",
+            "416,12.00,30.00,second-officer,8,Second Court"));
+
+        ExpenseLimitsReportResponseDto report = managementDashboardService.getExpenseLimitsReport();
+
+        assertThat(report.getRecords()).extracting(
+            ExpenseLimitsReportResponseDto.ExpenseLimitsRecord::getRevisionNumber,
+            ExpenseLimitsReportResponseDto.ExpenseLimitsRecord::getType,
+            ExpenseLimitsReportResponseDto.ExpenseLimitsRecord::getOldLimit,
+            ExpenseLimitsReportResponseDto.ExpenseLimitsRecord::getNewLimit)
+            .containsExactly(tuple(11L, "Taxi", 30.0, 40.0), tuple(9L, "Public Transport", 10.0, 15.0),
+                tuple(9L, "Taxi", 20.0, 25.0));
+        assertThat(report.getRecords().getFirst().getCourtLocationNameAndCode()).isEqualTo("Second Court (416)");
+        assertThat(report.getRecords().getFirst().getChangedBy()).isEqualTo("second-officer");
+    }
+
+    @Test
+    void mapsTheIncompleteServiceCountToTheCourtDisplayName() {
+        Tuple row = mock(Tuple.class);
+        when(row.get(0, String.class)).thenReturn("Example Court");
+        when(row.get(1, String.class)).thenReturn("415");
+        when(row.get(2, Long.class)).thenReturn(12L);
+        when(jurorPoolRepository.getIncompleteServiceCountsByCourt()).thenReturn(List.of(row));
+
+        IncompleteServiceReportResponseDto report = managementDashboardService.getIncompleteServiceReport();
+
+        assertThat(report.getRecords()).singleElement().satisfies(record -> {
+            assertThat(record.getCourt()).isEqualTo("Example Court (415)");
+            assertThat(record.getNumberOfIncompleteServices()).isEqualTo(12);
+        });
+    }
 }

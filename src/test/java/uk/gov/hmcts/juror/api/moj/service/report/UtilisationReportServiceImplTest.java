@@ -7,6 +7,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.springframework.security.core.context.SecurityContext;
@@ -23,6 +24,7 @@ import uk.gov.hmcts.juror.api.moj.controller.reports.response.DailyUtilisationRe
 import uk.gov.hmcts.juror.api.moj.controller.reports.response.DailyUtilisationReportResponse;
 import uk.gov.hmcts.juror.api.moj.controller.reports.response.MonthlyUtilisationReportResponse;
 import uk.gov.hmcts.juror.api.moj.controller.reports.response.OverdueUtilisationReportResponse;
+import uk.gov.hmcts.juror.api.moj.domain.UtilisationStats;
 import uk.gov.hmcts.juror.api.moj.exception.MojException;
 import uk.gov.hmcts.juror.api.moj.repository.CourtLocationRepository;
 import uk.gov.hmcts.juror.api.moj.repository.JurorRepository;
@@ -30,6 +32,7 @@ import uk.gov.hmcts.juror.api.moj.repository.UtilisationStatsRepository;
 import uk.gov.hmcts.juror.api.moj.service.ManagementDashboardService;
 import uk.gov.hmcts.juror.api.moj.utils.SecurityUtil;
 
+import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -55,6 +58,7 @@ import static uk.gov.hmcts.juror.api.moj.service.report.UtilisationReportService
 import static uk.gov.hmcts.juror.api.moj.service.report.UtilisationReportService.TableHeading.SITTING_DAYS;
 import static uk.gov.hmcts.juror.api.moj.service.report.UtilisationReportService.TableHeading.UTILISATION;
 
+@SuppressWarnings({"PMD.ExcessiveImports", "PMD.CouplingBetweenObjects"})
 class UtilisationReportServiceImplTest {
     private final CourtLocationRepository courtLocationRepository;
     private final JurorRepository jurorRepository;
@@ -765,6 +769,98 @@ class UtilisationReportServiceImplTest {
             assertThat(tableHeading.getDataType()).isEqualTo("Double");
 
         }
+    }
+
+
+    @Test
+    void groupsDailyRowsIntoWeeksAndSkipsEmptyWeekendDays() throws SQLException {
+        LocalDate start = LocalDate.of(2026, 3, 6);
+        LocalDate end = LocalDate.of(2026, 3, 9);
+        setupCourt("415", "415", "415");
+        when(jurorRepository.callDailyUtilStats("415", start, end)).thenReturn(List.of(
+            "2026-03-06,10,3,7,3,0.3",
+            "2026-03-07,0,0,0,0,0.0",
+            "2026-03-09,20,17,19,1,0.85"));
+
+        DailyUtilisationReportResponse.TableData table =
+            utilisationReportService.viewDailyUtilisationReport("415", start, end).getTableData();
+
+        Assertions.assertThat(table.getWeeks()).hasSize(2);
+        Assertions.assertThat(table.getWeeks().getFirst().getDays())
+            .extracting(DailyUtilisationReportResponse.TableData.Week.Day::getDate).containsExactly(start);
+        Assertions.assertThat(table.getWeeks().getLast().getDays())
+            .extracting(DailyUtilisationReportResponse.TableData.Week.Day::getDate).containsExactly(end);
+        assertThat(table.getOverallTotalJurorWorkingDays()).isEqualTo(30);
+        assertThat(table.getOverallTotalSittingDays()).isEqualTo(20);
+        assertThat(table.getOverallTotalAttendanceDays()).isEqualTo(26);
+        assertThat(table.getOverallTotalNonAttendanceDays()).isEqualTo(4);
+        assertThat(table.getOverallTotalUtilisation()).isCloseTo(200.0 / 3, within(0.01));
+    }
+
+    @Test
+    void totalsTheDailyJurorRowsAndIgnoresRowsWithNoJuror() throws SQLException {
+        LocalDate date = LocalDate.of(2026, 3, 9);
+        setupCourt("415", "415", "415");
+        when(jurorRepository.callDailyUtilJurorsStats("415", date)).thenReturn(List.of(
+            date + ",null,1,1,1,0", date + ",123456781,1,1,1,0", date + ",123456782,1,0,0,1"));
+
+        DailyUtilisationReportJurorsResponse.TableData table =
+            utilisationReportService.viewDailyUtilisationJurors("415", date).getTableData();
+
+        Assertions.assertThat(table.getJurors())
+            .extracting(DailyUtilisationReportJurorsResponse.TableData.Juror::getJuror)
+            .containsExactly("123456781", "123456782");
+        assertThat(table.getTotalJurorWorkingDays()).isEqualTo(2);
+        assertThat(table.getTotalSittingDays()).isEqualTo(1);
+        assertThat(table.getTotalAttendanceDays()).isEqualTo(1);
+        assertThat(table.getTotalNonAttendanceDays()).isEqualTo(1);
+    }
+
+    @Test
+    void generatesAMonthlyReportAndStoresItsTotals() throws SQLException {
+        LocalDate monthStart = LocalDate.of(2026, 3, 1);
+        setupCourt("415", "415", "415");
+        when(jurorRepository.callDailyUtilStats("415", monthStart, monthStart.withDayOfMonth(31)))
+            .thenReturn(List.of("2026-03-06,25,10,20,5,0.4", "2026-03-09,15,6,12,3,0.4"));
+
+        MonthlyUtilisationReportResponse.TableData monthly =
+            utilisationReportService.generateMonthlyUtilisationReport("415", monthStart.plusDays(8)).getTableData();
+
+        Assertions.assertThat(monthly.getMonths()).singleElement().satisfies(month -> {
+            assertThat(month.getMonth()).isEqualTo("March 2026");
+            assertThat(month.getJurorWorkingDays()).isEqualTo(40);
+            assertThat(month.getUtilisation()).isEqualTo(40.0);
+        });
+        assertThat(monthly.getTotalAttendanceDays()).isEqualTo(32);
+        assertThat(monthly.getTotalNonAttendanceDays()).isEqualTo(8);
+        ArgumentCaptor<UtilisationStats> saved = ArgumentCaptor.forClass(UtilisationStats.class);
+        verify(utilisationStatsRepository).save(saved.capture());
+        assertThat(saved.getValue().getLocCode()).isEqualTo("415");
+        assertThat(saved.getValue().getMonthStart()).isEqualTo(monthStart);
+        assertThat(saved.getValue().getAvailableDays()).isEqualTo(40);
+        assertThat(saved.getValue().getSittingDays()).isEqualTo(16);
+    }
+
+    @Test
+    void calculatesOverallUtilisationFromTotalsAcrossTheRequestedMonths() {
+        LocalDate month = LocalDate.of(2026, 3, 1);
+        setupCourt("415", "415", "415");
+        when(utilisationStatsRepository.findByMonthStartBetweenAndLocCode(month.minusMonths(2), month, "415"))
+            .thenReturn(List.of(
+                new UtilisationStats(month.minusMonths(2), "415", 0, 0, 0, month.atStartOfDay()),
+                new UtilisationStats(month.minusMonths(1), "415", 10, 8, 2, month.atStartOfDay()),
+                new UtilisationStats(month, "415", 30, 25, 18, month.atStartOfDay())));
+
+        MonthlyUtilisationReportResponse.TableData table =
+            utilisationReportService.viewMonthlyUtilisationReport("415", month.plusDays(8), true).getTableData();
+
+        Assertions.assertThat(table.getMonths())
+            .extracting(MonthlyUtilisationReportResponse.TableData.Month::getUtilisation)
+            .containsExactly(0.0, 20.0, 60.0);
+        assertThat(table.getTotalJurorWorkingDays()).isEqualTo(40);
+        assertThat(table.getTotalAttendanceDays()).isEqualTo(33);
+        assertThat(table.getTotalNonAttendanceDays()).isEqualTo(7);
+        assertThat(table.getTotalUtilisation()).isEqualTo(50.0);
     }
 
     private void setupCourt(String locCode, String owner, String owner1) {
