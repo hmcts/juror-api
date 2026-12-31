@@ -9,6 +9,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 import uk.gov.hmcts.juror.api.jurorer.domain.EmailRequestStatus;
+import uk.gov.hmcts.juror.api.jurorer.domain.LaUserStatus;
 import uk.gov.hmcts.juror.api.jurorer.domain.UploadStatus;
 
 import java.time.LocalDate;
@@ -49,6 +50,9 @@ public class LocalAuthorityInfoResponseDto {
     @Schema(description = "Email addresses of the local authority contacts")
     private List<String> emailAddresses;
 
+    @Schema(description = "Local authority users and their ER Portal invitation status")
+    private List<LaUserInfo> users;
+
     @Schema(description = "Notes related to the local authority")
     private String notes;
 
@@ -58,6 +62,13 @@ public class LocalAuthorityInfoResponseDto {
     @Schema(description = "Inactive information - only populated if local authority is inactive")
     private InactiveInfo inactiveInfo;
 
+
+    public record LaUserInfo(
+        @Schema(description = "Email address of the local authority user") String email,
+        @Schema(description = "Invitation status. Accepted is recorded after a successful ER Portal sign-in")
+        LaUserStatus status
+    ) {
+    }
 
     @Builder
     @NoArgsConstructor

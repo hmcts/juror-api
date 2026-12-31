@@ -429,6 +429,12 @@ public class JurorRecordServiceImpl implements JurorRecordService {
             jurorPool = JurorPoolUtils.getActiveJurorPoolForUser(jurorPoolRepository, request.getJurorNumber());
             juror = jurorPool.getJuror();
         } else {
+            // Access is enforced regardless of include types or juror_version.
+            // Bureau can read any juror; court users must own at least one active pool for this juror.
+            final String owner = SecurityUtil.getActiveOwner();
+            if (!SecurityUtil.BUREAU_OWNER.equals(owner)) {
+                checkReadAccessForCurrentUser(jurorPoolRepository, request.getJurorNumber(), owner);
+            }
             jurorPool = null;
             juror = getJuror(request.getJurorNumber(), request.getJurorVersion());
         }
@@ -782,6 +788,12 @@ public class JurorRecordServiceImpl implements JurorRecordService {
 
         PendingJuror pendingJuror = RepositoryUtils.retrieveFromDatabase(jurorNumber, pendingJurorRepository);
 
+        PoolRequest poolRequest =
+            RepositoryUtils.retrieveFromDatabase(pendingJuror.getPoolNumber(), poolRequestRepository);
+        if (!SecurityUtil.getActiveOwner().equals(poolRequest.getOwner())) {
+            throw new MojException.Forbidden("Current user does not have access to this pending juror", null);
+        }
+
         validateStatusOfPendingJuror(pendingJuror);
 
         // check if we need to add any notes from SJO user
@@ -799,7 +811,7 @@ public class JurorRecordServiceImpl implements JurorRecordService {
                 .orElseThrow(() -> new MojException.NotFound(PENDING_JUROR_STATUS_NOT_FOUND, null));
             updatePendingJuror(pendingJuror, pendingJurorStatus);
             //create juror record from pending juror record and associated pool
-            createApprovedJurorRecord(pendingJuror);
+            createApprovedJurorRecord(pendingJuror, poolRequest);
 
         } else {
             pendingJurorStatus = pendingJurorStatusRepository.findById(PendingJurorStatusEnum.REJECTED.getCode())
@@ -950,7 +962,7 @@ public class JurorRecordServiceImpl implements JurorRecordService {
         }
     }
 
-    private void createApprovedJurorRecord(PendingJuror pendingJuror) {
+    private void createApprovedJurorRecord(PendingJuror pendingJuror, PoolRequest poolRequest) {
         //create juror record
         Juror juror = Juror.builder()
             .jurorNumber(pendingJuror.getJurorNumber())
@@ -976,8 +988,6 @@ public class JurorRecordServiceImpl implements JurorRecordService {
 
         log.info("Juror record created for juror {}", pendingJuror.getJurorNumber());
 
-        PoolRequest poolRequest =
-            RepositoryUtils.retrieveFromDatabase(pendingJuror.getPoolNumber(), poolRequestRepository);
         JurorPool jurorPool = JurorPool.builder()
             .pool(poolRequest)
             .juror(juror)
@@ -1322,9 +1332,7 @@ public class JurorRecordServiceImpl implements JurorRecordService {
         juror.setPendingFirstName(pendingFirstName);
         juror.setPendingLastName(pendingLastName);
 
-        log.debug("Juror {} has provided an updated name for approval - original name: {}, new pending name {}",
-                  juror.getJurorNumber(), juror.getFirstName() + " " + juror.getLastName(),
-                  pendingFirstName + " " + pendingLastName);
+        log.debug("Juror {} has provided an updated name for approval", juror.getJurorNumber());
 
         jurorRepository.save(juror);
         log.trace("Exit setPendingNameChange");
@@ -1518,6 +1526,10 @@ public class JurorRecordServiceImpl implements JurorRecordService {
     @Override
     public void updateJurorToFailedToAttend(final String jurorNumber, final String poolNumber) {
         JurorPool jurorPool = getJurorPool(jurorNumber, poolNumber);
+        if (!SecurityUtil.getActiveOwner().equals(jurorPool.getOwner())) {
+            throw new MojException.Forbidden("Current user does not have access to this juror pool record", null);
+        }
+
 
         if (jurorPool.getStatus().getStatus() != IJurorStatus.RESPONDED) {
             throw new MojException.BusinessRuleViolation(
@@ -1709,8 +1721,10 @@ public class JurorRecordServiceImpl implements JurorRecordService {
     }
 
     @Override
+    @Transactional
     public void editJurorsBankDetails(RequestBankDetailsDto dto) {
         Juror juror = JurorUtils.getActiveJurorRecord(jurorRepository, dto.getJurorNumber());
+        JurorUtils.checkOwnershipForCurrentUser(juror, SecurityUtil.getActiveOwner());
 
         juror.setSortCode(dto.getSortCode());
         juror.setBankAccountNumber(dto.getAccountNumber());

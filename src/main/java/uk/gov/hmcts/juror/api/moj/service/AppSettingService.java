@@ -116,6 +116,8 @@ public interface AppSettingService {
      */
     String getNotifyErInitialTemplateId();
 
+    String getNotifyErInviteTemplateId();
+
     /**
      * Notify template ID for emails.
      *

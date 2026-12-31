@@ -21,6 +21,7 @@ import uk.gov.hmcts.juror.api.config.bureau.BureauJwtPayload;
 import uk.gov.hmcts.juror.api.moj.controller.request.JurorPoolSearch;
 import uk.gov.hmcts.juror.api.moj.controller.response.JurorDetailsDto;
 import uk.gov.hmcts.juror.api.moj.domain.IJurorStatus;
+import uk.gov.hmcts.juror.api.moj.domain.JurorPool;
 import uk.gov.hmcts.juror.api.moj.domain.PaginatedList;
 import uk.gov.hmcts.juror.api.moj.domain.PoolRequest;
 import uk.gov.hmcts.juror.api.moj.domain.UserType;
@@ -29,10 +30,12 @@ import uk.gov.hmcts.juror.api.moj.repository.JurorPoolRepository;
 import uk.gov.hmcts.juror.api.moj.repository.PoolRequestRepository;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -44,6 +47,7 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith({SpringExtension.class, MockitoExtension.class})
 @MockitoSettings(strictness = Strictness.LENIENT)
+@SuppressWarnings("PMD.ExcessiveImports")
 class JurorPoolServiceImplTest {
 
     @Mock
@@ -133,7 +137,6 @@ class JurorPoolServiceImplTest {
         }
 
         @Test
-        @SuppressWarnings("PMD.NcssCount")
         void positiveTypical() {
             JurorDetailsDto jurorDetailsDto1 = mock(JurorDetailsDto.class);
             when(jurorDetailsDto1.getJurorNumber()).thenReturn("111111111");
@@ -233,5 +236,66 @@ class JurorPoolServiceImplTest {
             verify(jurorPoolRepository, times(1))
                 .findJurorPoolsBySearch(eq(poolSearch), eq("415"), any(), any(), eq(500L));
         }
+    }
+
+    @Test
+    void prefersTheLatestActivePoolOverANewerInactivePoolAtTheSameCourt() {
+        JurorPool inactive = membership("415", false, 3);
+        JurorPool olderActive = membership("415", true, 1);
+        JurorPool recentActive = membership("415", true, 2);
+        when(jurorPoolRepository.findByPoolCourtLocationLocCodeAndJurorJurorNumber("415", "123456789"))
+            .thenReturn(List.of(inactive, olderActive, recentActive))
+            .thenReturn(List.of(inactive)).thenReturn(List.of());
+
+        assertThat(jurorPoolService.getLastJurorPoolForJuror("415", "123456789")).isSameAs(recentActive);
+        assertThat(jurorPoolService.getLastJurorPoolForJuror("415", "123456789")).isSameAs(inactive);
+        assertThatExceptionOfType(MojException.BusinessRuleViolation.class)
+            .isThrownBy(() -> jurorPoolService.getLastJurorPoolForJuror("415", "123456789"))
+            .withMessageContaining("Invalid attendance record");
+    }
+
+    @Test
+    void returnsTheBureauOwnedPoolForTheBureauAndTheCourtOwnedPoolForTheCourt() {
+        JurorPool bureau = membership("400", true, 1);
+        JurorPool court = membership("415", true, 2);
+        when(jurorPoolRepository.findByJurorJurorNumberAndIsActiveOrderByPoolReturnDateDesc("123456789", true))
+            .thenReturn(List.of(court, bureau)).thenReturn(List.of(court)).thenReturn(List.of());
+        when(jurorPoolRepository.findByJurorJurorNumberAndIsActiveAndOwner("123456789", true, "415"))
+            .thenReturn(court, (JurorPool) null);
+
+        try {
+            TestUtils.mockBureauUser();
+            assertThat(jurorPoolService.getJurorPoolFromUser("123456789")).isSameAs(bureau);
+            assertThat(jurorPoolService.getJurorPoolFromUser("123456789")).isSameAs(court);
+            assertThatExceptionOfType(MojException.NotFound.class)
+                .isThrownBy(() -> jurorPoolService.getJurorPoolFromUser("123456789"));
+
+            TestUtils.mockCourtUser("415");
+            assertThat(jurorPoolService.getJurorPoolFromUser("123456789")).isSameAs(court);
+            assertThatExceptionOfType(MojException.NotFound.class)
+                .isThrownBy(() -> jurorPoolService.getJurorPoolFromUser("123456789"));
+        } finally {
+            TestUtils.afterAll();
+        }
+    }
+
+    @Test
+    void queriesTheNextSevenDaysStartingTomorrowAndCountsTheOnCallJurors() {
+        LocalDate tomorrow = LocalDate.now().plusDays(1);
+        when(jurorPoolRepository.getCountJurorsDueToAttendCourt("415", tomorrow, tomorrow.plusDays(6), true))
+            .thenReturn(7);
+        when(jurorPoolRepository.findJurorsOnCallAtCourtLocation("415", List.of()))
+            .thenReturn(List.of(membership("415", true, 1)));
+
+        assertThat(jurorPoolService.getCountJurorsDueToAttendCourtNextWeek("415", true)).isEqualTo(7);
+        assertThat(jurorPoolService.getCountOfJurorsOnCallAtCourt("415")).isEqualTo(1);
+    }
+
+    private JurorPool membership(String owner, boolean active, int day) {
+        JurorPool pool = new JurorPool();
+        pool.setOwner(owner);
+        pool.setIsActive(active);
+        pool.setDateCreated(LocalDateTime.of(2026, 3, day, 9, 0));
+        return pool;
     }
 }

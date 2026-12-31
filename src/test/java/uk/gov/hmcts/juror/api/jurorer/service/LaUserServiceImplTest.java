@@ -2,6 +2,7 @@ package uk.gov.hmcts.juror.api.jurorer.service;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
@@ -35,6 +36,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -161,6 +163,8 @@ class LaUserServiceImplTest {
 
         when(userRepository.findByObjectIdIgnoreCase(objectId))
             .thenReturn(List.of(laUser));
+        when(userRepository.recordSuccessfulLogin(eq(objectId), eq("001"), any(LocalDateTime.class)))
+            .thenReturn(1);
         when(jwtService.getSigningKey(anyString())).thenReturn(null);
 
         try (MockedStatic<JwtServiceImpl> mocked = Mockito.mockStatic(JwtServiceImpl.class)) {
@@ -170,13 +174,15 @@ class LaUserServiceImplTest {
                                              anyMap())).thenReturn("jwt-token");
 
 
-            LocalDateTime before = LocalDateTime.now();
+            final LocalDateTime before = LocalDateTime.now();
             LaJwtDto dto = laUserService.createJwt(objectId, "001");
-            LocalDateTime after = LocalDateTime.now();
+            final LocalDateTime after = LocalDateTime.now();
 
             assertNotNull(dto);
             assertEquals("jwt-token", dto.getJwt());
-            assertThat(laUser.getLastLoggedIn()).isBetween(before, after);
+            ArgumentCaptor<LocalDateTime> loggedIn = ArgumentCaptor.forClass(LocalDateTime.class);
+            verify(userRepository).recordSuccessfulLogin(eq(objectId), eq("001"), loggedIn.capture());
+            assertThat(loggedIn.getValue()).isBetween(before, after);
         }
 
         verify(userRepository).findByObjectIdIgnoreCase(objectId);
@@ -191,7 +197,7 @@ class LaUserServiceImplTest {
             "localAuthorities", List.of("001"));
 
         verify(jwtService).generateJwtToken("testemail@localauth1.gov.uk", "juror-api", null, 0L, null, expectedClaims);
-        verify(userRepository).save(laUser);
+        verify(userRepository).lockUserByEmail(email);
     }
 
 

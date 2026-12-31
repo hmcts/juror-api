@@ -19,6 +19,7 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 import uk.gov.hmcts.juror.api.TestConstants;
+import uk.gov.hmcts.juror.api.TestUtils;
 import uk.gov.hmcts.juror.api.bureau.service.UserService;
 import uk.gov.hmcts.juror.api.juror.domain.ApplicationSettings;
 import uk.gov.hmcts.juror.api.juror.domain.CourtLocation;
@@ -319,12 +320,19 @@ class JurorExpenseServiceTest {
     @DisplayName("DefaultExpenseResponseDto getDefaultExpensesForJuror")
     class GetDefaultExpenses {
 
+        @AfterEach
+        void clearCurrentUser() {
+            TestUtils.afterAll();
+        }
+
         @Test
         @DisplayName("Successfully retrieve default values and set")
         void positiveGetDefaultExpensesHappyPath() {
+            TestUtils.mockCourtUser("415");
 
             Juror juror = new Juror();
             juror.setJurorNumber(TestConstants.VALID_JUROR_NUMBER);
+            juror.setAssociatedPools(Set.of(JurorPool.builder().owner("415").juror(juror).build()));
             juror.setFinancialLoss(BigDecimal.valueOf(0.0));
             juror.setTravelTime(LocalTime.of(4, 30));
             juror.setMileage(5);
@@ -352,6 +360,18 @@ class JurorExpenseServiceTest {
         void jurorNotFound() {
             assertThatExceptionOfType(MojException.NotFound.class).isThrownBy(() ->
                 jurorExpenseService.getDefaultExpensesForJuror("123456789"));
+        }
+
+        @Test
+        void negativeJurorOwnedByAnotherCourt() {
+            TestUtils.mockCourtUser("415");
+            Juror juror = new Juror();
+            juror.setJurorNumber(TestConstants.VALID_JUROR_NUMBER);
+            juror.setAssociatedPools(Set.of(JurorPool.builder().owner("416").juror(juror).build()));
+            when(jurorRepository.findById(TestConstants.VALID_JUROR_NUMBER)).thenReturn(Optional.of(juror));
+
+            assertThatExceptionOfType(MojException.Forbidden.class).isThrownBy(() ->
+                jurorExpenseService.getDefaultExpensesForJuror(TestConstants.VALID_JUROR_NUMBER));
         }
     }
 
@@ -421,10 +441,43 @@ class JurorExpenseServiceTest {
                     TestConstants.VALID_JUROR_NUMBER,
                     Set.of(AppearanceStage.EXPENSE_ENTERED),
                     TestConstants.VALID_COURT_LOCATION);
+            jurorUtilsMockedStatic.verify(() -> JurorUtils.checkOwnershipForCurrentUser(
+                juror, TestConstants.VALID_COURT_LOCATION));
             securityUtilMockedStatic.verify(SecurityUtil::getActiveOwner, times(1));
             jurorUtilsMockedStatic.verify(
                 () -> JurorUtils.getActiveJurorRecord(jurorRepository, TestConstants.VALID_JUROR_NUMBER),
                 times(1));
+        }
+
+        @Test
+        void negativeJurorOwnedByAnotherCourt() {
+            RequestDefaultExpensesDto dto = new RequestDefaultExpensesDto();
+            dto.setFinancialLoss(new BigDecimal("99.99"));
+            dto.setDistanceTraveledMiles(40);
+            Juror juror = new Juror();
+            juror.setAssociatedPools(Set.of(JurorPool.builder().owner("416").juror(juror).build()));
+            juror.setFinancialLoss(new BigDecimal("12.34"));
+            juror.setMileage(6);
+            juror.setTravelTime(LocalTime.of(0, 30));
+            juror.setSmartCardNumber("12345678");
+            juror.setClaimingSubsistenceAllowance(true);
+            jurorUtilsMockedStatic.when(() -> JurorUtils.getActiveJurorRecord(jurorRepository,
+                TestConstants.VALID_JUROR_NUMBER)).thenReturn(juror);
+            jurorUtilsMockedStatic.when(() -> JurorUtils.checkOwnershipForCurrentUser(juror,
+                TestConstants.VALID_COURT_LOCATION)).thenCallRealMethod();
+            jurorUtilsMockedStatic.when(() -> JurorUtils.checkOwnershipForCurrentUser(juror,
+                TestConstants.VALID_COURT_LOCATION, false)).thenCallRealMethod();
+
+            assertThatExceptionOfType(MojException.Forbidden.class).isThrownBy(() ->
+                jurorExpenseService.setDefaultExpensesForJuror(TestConstants.VALID_JUROR_NUMBER, dto));
+
+            assertThat(juror.getFinancialLoss()).isEqualByComparingTo("12.34");
+            assertThat(juror.getMileage()).isEqualTo(6);
+            assertThat(juror.getTravelTime()).isEqualTo(LocalTime.of(0, 30));
+            assertThat(juror.getSmartCardNumber()).isEqualTo("12345678");
+            assertThat(juror.isClaimingSubsistenceAllowance()).isTrue();
+            verify(jurorRepository, never()).save(any());
+            verifyNoInteractions(appearanceRepository);
         }
     }
 

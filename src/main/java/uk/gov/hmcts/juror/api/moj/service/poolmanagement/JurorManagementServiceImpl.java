@@ -556,6 +556,7 @@ public class JurorManagementServiceImpl implements JurorManagementService {
     public JurorManagementResponseDto validatePoolMembers(BureauJwtPayload payload,
                                                           JurorManagementRequestDto requestDto) {
         log.trace("Enter validatePoolMembers");
+        validateSendingCourtAccess(payload, requestDto.getSendingCourtLocCode());
         int requestedJurorCount = (int) requestDto.getJurorNumbers().stream().distinct().count();
         final Map<String, Triple<String, String, String>> failedTransfers = new ConcurrentHashMap<>();
 
@@ -616,6 +617,14 @@ public class JurorManagementServiceImpl implements JurorManagementService {
         return mapValidationResultsToDto(requestDto.getJurorNumbers(), failedTransfers);
     }
 
+
+    private void validateSendingCourtAccess(BureauJwtPayload payload, String locationCode) {
+        if (!SecurityUtil.BUREAU_OWNER.equals(payload.getOwner())
+            && (payload.getStaff() == null || payload.getStaff().getCourts() == null
+            || !payload.getStaff().getCourts().contains(locationCode))) {
+            throw new MojException.Forbidden("User does not have access to this court location", null);
+        }
+    }
 
     private void validateTransferRequest(String owner, JurorManagementRequestDto requestDto) {
 

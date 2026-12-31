@@ -50,7 +50,7 @@ public class ActivePoolFilterQuery implements IsPageable {
         JURORS_IN_POOL(QJurorPool.jurorPool.isActive.count()),
         COURT_NAME(QPoolRequest.poolRequest.courtLocation.name),
         SERVICE_START_DATE(QPoolRequest.poolRequest.returnDate),
-        POOL_TYPE(QPoolRequest.poolRequest.poolType.poolType),
+        POOL_TYPE(QPoolRequest.poolRequest.poolType.description),
         POOL_CAPACITY(QPoolRequest.poolRequest.totalNoRequired),
         JURORS_CONFIRMED(ActivePoolsRepositoryImpl.CONFIRMED_FROM_BUREAU);
 

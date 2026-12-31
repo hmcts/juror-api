@@ -65,7 +65,8 @@ import static org.springframework.http.HttpStatus.OK;
     "PMD.ExcessivePublicCount",
     "PMD.TooManyMethods",
     "PMD.ExcessiveImports",
-    "PMD.CouplingBetweenObjects"
+    "PMD.CouplingBetweenObjects",
+    "PMD.CyclomaticComplexity"
 })
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 public class RequestPoolControllerITest extends AbstractIntegrationTest {
@@ -1318,6 +1319,83 @@ public class RequestPoolControllerITest extends AbstractIntegrationTest {
         assertThat(responseBody.getData().size())
             .as("Expect the pool numbers list to have 0 entries")
             .isEqualTo(0);
+    }
+
+    @Test
+    @Sql({"/db/mod/truncate.sql", "/db/ActivePools_sortByPoolType.sql"})
+    @Sql(scripts = "/db/mod/truncate.sql", executionPhase = Sql.ExecutionPhase.AFTER_TEST_METHOD)
+    public void test_getActivePools_AtBureau_sortByPoolTypeAscending() {
+        assertActivePoolsSortedByPoolType(
+            "bureau",
+            "ASC",
+            List.of("CIVIL COURT", "CIVIL COURT", "CROWN COURT", "HIGH COURT"),
+            List.of("415260101", "415260102", "415260103", "415260104")
+        );
+    }
+
+    @Test
+    @Sql({"/db/mod/truncate.sql", "/db/ActivePools_sortByPoolType.sql"})
+    @Sql(scripts = "/db/mod/truncate.sql", executionPhase = Sql.ExecutionPhase.AFTER_TEST_METHOD)
+    public void test_getActivePools_AtBureau_sortByPoolTypeDescending() {
+        assertActivePoolsSortedByPoolType(
+            "bureau",
+            "DESC",
+            List.of("HIGH COURT", "CROWN COURT", "CIVIL COURT", "CIVIL COURT"),
+            List.of("415260104", "415260103", "415260101", "415260102")
+        );
+    }
+
+    @Test
+    @Sql({"/db/mod/truncate.sql", "/db/ActivePools_sortByPoolType.sql"})
+    @Sql(scripts = "/db/mod/truncate.sql", executionPhase = Sql.ExecutionPhase.AFTER_TEST_METHOD)
+    public void test_getActivePools_AtCourt_sortByPoolTypeAscending() {
+        assertActivePoolsSortedByPoolType(
+            "court",
+            "ASC",
+            List.of("CIVIL COURT", "CIVIL COURT", "CROWN COURT", "HIGH COURT"),
+            List.of("415260201", "415260202", "415260203", "415260204")
+        );
+    }
+
+    @Test
+    @Sql({"/db/mod/truncate.sql", "/db/ActivePools_sortByPoolType.sql"})
+    @Sql(scripts = "/db/mod/truncate.sql", executionPhase = Sql.ExecutionPhase.AFTER_TEST_METHOD)
+    public void test_getActivePools_AtCourt_sortByPoolTypeDescending() {
+        assertActivePoolsSortedByPoolType(
+            "court",
+            "DESC",
+            List.of("HIGH COURT", "CROWN COURT", "CIVIL COURT", "CIVIL COURT"),
+            List.of("415260204", "415260203", "415260201", "415260202")
+        );
+    }
+
+    private void assertActivePoolsSortedByPoolType(String tab,
+                                                   String sortOrder,
+                                                   List<String> expectedPoolTypes,
+                                                   List<String> expectedPoolNumbers) {
+        String requestUrl = "/api/v1/moj/pool-request/pools-active"
+            + "?tab=" + tab
+            + "&pageNumber=1"
+            + "&pageLimit=25"
+            + "&sortBy=POOL_TYPE"
+            + "&sortOrder=" + sortOrder;
+
+        ResponseEntity<PaginatedList<PoolRequestActiveDataDto>> response =
+            restTemplate.exchange(new RequestEntity<>(httpHeaders,
+                HttpMethod.GET, URI.create(requestUrl)), new ParameterizedTypeReference<>() {});
+
+        assertThat(response.getStatusCode()).isEqualTo(OK);
+        PaginatedList<PoolRequestActiveDataDto> responseBody = response.getBody();
+        assertThat(responseBody).isNotNull();
+        assertThat(responseBody.getCurrentPage()).isEqualTo(1L);
+        assertThat(responseBody.getTotalPages()).isEqualTo(1L);
+        assertThat(responseBody.getTotalItems()).isEqualTo(4L);
+        assertThat(responseBody.getData())
+            .extracting(PoolRequestActiveDataDto::getPoolType)
+            .containsExactlyElementsOf(expectedPoolTypes);
+        assertThat(responseBody.getData())
+            .extracting(PoolRequestActiveDataDto::getPoolNumber)
+            .containsExactlyElementsOf(expectedPoolNumbers);
     }
 
     @Test

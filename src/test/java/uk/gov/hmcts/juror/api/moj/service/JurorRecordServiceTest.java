@@ -31,6 +31,7 @@ import uk.gov.hmcts.juror.api.bureau.service.ResponseExcusalService;
 import uk.gov.hmcts.juror.api.config.FeatureFlagConfigurationProperties;
 import uk.gov.hmcts.juror.api.config.bureau.BureauJwtPayload;
 import uk.gov.hmcts.juror.api.juror.domain.CourtLocation;
+import uk.gov.hmcts.juror.api.juror.domain.ProcessingStatus;
 import uk.gov.hmcts.juror.api.juror.domain.WelshCourtLocation;
 import uk.gov.hmcts.juror.api.juror.domain.WelshCourtLocationRepository;
 import uk.gov.hmcts.juror.api.moj.controller.request.ConfirmIdentityDto;
@@ -42,6 +43,7 @@ import uk.gov.hmcts.juror.api.moj.controller.request.JurorCreateRequestDto;
 import uk.gov.hmcts.juror.api.moj.controller.request.JurorCreateRequestDtoTest;
 import uk.gov.hmcts.juror.api.moj.controller.request.JurorManualCreationRequestDto;
 import uk.gov.hmcts.juror.api.moj.controller.request.JurorNameDetailsDto;
+import uk.gov.hmcts.juror.api.moj.controller.request.JurorOpticRefRequestDto;
 import uk.gov.hmcts.juror.api.moj.controller.request.ProcessNameChangeRequestDto;
 import uk.gov.hmcts.juror.api.moj.controller.request.ProcessPendingJurorRequestDto;
 import uk.gov.hmcts.juror.api.moj.controller.request.RequestBankDetailsDto;
@@ -54,6 +56,7 @@ import uk.gov.hmcts.juror.api.moj.controller.response.JurorBankDetailsDto;
 import uk.gov.hmcts.juror.api.moj.controller.response.JurorDetailsResponseDto;
 import uk.gov.hmcts.juror.api.moj.controller.response.JurorOverviewResponseDto;
 import uk.gov.hmcts.juror.api.moj.controller.response.JurorRecordSearchDto;
+import uk.gov.hmcts.juror.api.moj.controller.response.JurorSummonsReplyResponseDto;
 import uk.gov.hmcts.juror.api.moj.controller.response.NameDetails;
 import uk.gov.hmcts.juror.api.moj.controller.response.PaymentDetails;
 import uk.gov.hmcts.juror.api.moj.controller.response.juror.JurorHistoryResponseDto;
@@ -82,7 +85,9 @@ import uk.gov.hmcts.juror.api.moj.domain.PoolRequest;
 import uk.gov.hmcts.juror.api.moj.domain.PoolType;
 import uk.gov.hmcts.juror.api.moj.domain.Role;
 import uk.gov.hmcts.juror.api.moj.domain.jurorresponse.DigitalResponse;
+import uk.gov.hmcts.juror.api.moj.domain.jurorresponse.PaperResponse;
 import uk.gov.hmcts.juror.api.moj.domain.jurorresponse.ReasonableAdjustments;
+import uk.gov.hmcts.juror.api.moj.domain.jurorresponse.ReplyType;
 import uk.gov.hmcts.juror.api.moj.enumeration.AppearanceStage;
 import uk.gov.hmcts.juror.api.moj.enumeration.ApprovalDecision;
 import uk.gov.hmcts.juror.api.moj.enumeration.AttendanceType;
@@ -108,6 +113,8 @@ import uk.gov.hmcts.juror.api.moj.repository.PoolTypeRepository;
 import uk.gov.hmcts.juror.api.moj.repository.jurorresponse.JurorDigitalResponseRepositoryMod;
 import uk.gov.hmcts.juror.api.moj.repository.jurorresponse.JurorPaperResponseRepositoryMod;
 import uk.gov.hmcts.juror.api.moj.repository.jurorresponse.JurorReasonableAdjustmentRepository;
+import uk.gov.hmcts.juror.api.moj.repository.jurorresponse.JurorResponseAuditRepositoryMod;
+import uk.gov.hmcts.juror.api.moj.repository.jurorresponse.JurorResponseCommonRepositoryMod;
 import uk.gov.hmcts.juror.api.moj.repository.jurorresponse.ReasonableAdjustmentsRepository;
 import uk.gov.hmcts.juror.api.moj.repository.trial.PanelRepository;
 import uk.gov.hmcts.juror.api.moj.service.jurormanagement.JurorAppearanceService;
@@ -162,7 +169,7 @@ import static uk.gov.hmcts.juror.api.config.FeatureFlagConfigurationProperties.D
 @ExtendWith({SpringExtension.class, MockitoExtension.class})
 @MockitoSettings(strictness = Strictness.LENIENT)
 @SuppressWarnings({"PMD.ExcessiveImports", "PMD.CouplingBetweenObjects",
-    "PMD.TooManyMethods", "PMD.TooManyFields", "PMD.NcssCount"})
+    "PMD.TooManyMethods", "PMD.TooManyFields", "PMD.NcssCount", "PMD.CyclomaticComplexity"})
 class JurorRecordServiceTest {
 
     private static final String BUREAU_OWNER = "400";
@@ -196,6 +203,10 @@ class JurorRecordServiceTest {
     private JurorDigitalResponseRepositoryMod jurorResponseRepository;
     @Mock
     private JurorPaperResponseRepositoryMod jurorPaperResponseRepository;
+    @Mock
+    private JurorResponseCommonRepositoryMod jurorResponseCommonRepositoryMod;
+    @Mock
+    private JurorResponseAuditRepositoryMod jurorResponseAuditRepository;
     @Mock
     private CourtLocationService courtLocationService;
     @Mock
@@ -267,8 +278,10 @@ class JurorRecordServiceTest {
             dto.setAccountNumber("87654321");
             dto.setAccountHolderName("Mr Fname Lname");
 
+            TestUtils.mockCourtUser("415");
             Juror juror = new Juror();
             juror.setJurorNumber(jurorNumber);
+            juror.setAssociatedPools(Set.of(JurorPool.builder().owner("415").juror(juror).build()));
 
             when(jurorRepository.findById(jurorNumber)).thenReturn(Optional.of(juror));
             jurorRecordService.editJurorsBankDetails(dto);
@@ -305,6 +318,35 @@ class JurorRecordServiceTest {
             verify(jurorHistoryService, never()).createEditBankSortCodeHistory(jurorNumber);
             verify(jurorHistoryService, never()).createEditBankAccountNameHistory(jurorNumber);
             verify(jurorHistoryService, never()).createEditBankAccountNumberHistory(jurorNumber);
+        }
+
+        @Test
+        void negativeCourtUserDoesNotOwnJuror() {
+            String jurorNumber = "123456789";
+            TestUtils.mockCourtUser("415");
+
+            RequestBankDetailsDto dto = new RequestBankDetailsDto();
+            dto.setJurorNumber(jurorNumber);
+            dto.setSortCode("112233");
+            dto.setAccountNumber("87654321");
+            dto.setAccountHolderName("A Tester");
+
+            Juror juror = new Juror();
+            juror.setJurorNumber(jurorNumber);
+            juror.setSortCode("115578");
+            juror.setBankAccountNumber("12345678");
+            juror.setBankAccountName("Original Tester");
+            juror.setAssociatedPools(Set.of(JurorPool.builder().owner("416").juror(juror).build()));
+            when(jurorRepository.findById(jurorNumber)).thenReturn(Optional.of(juror));
+
+            assertThatExceptionOfType(MojException.Forbidden.class)
+                .isThrownBy(() -> jurorRecordService.editJurorsBankDetails(dto));
+
+            assertThat(juror.getSortCode()).isEqualTo("115578");
+            assertThat(juror.getBankAccountNumber()).isEqualTo("12345678");
+            assertThat(juror.getBankAccountName()).isEqualTo("Original Tester");
+            verify(jurorRepository, never()).save(any());
+            verifyNoInteractions(jurorHistoryService);
         }
     }
 
@@ -3046,6 +3088,29 @@ class JurorRecordServiceTest {
     @DisplayName("public void updateJurorToFailedToAttend(final String jurorNumber, final String poolNumber)")
     class UpdateJurorToFailedToAttend {
 
+        @BeforeEach
+        void mockCurrentCourt() {
+            TestUtils.mockCourtUser("415");
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"416", "400"})
+        void negativeOtherOwner(String owner) {
+            JurorPool jurorPool = mock(JurorPool.class);
+            when(jurorPool.getOwner()).thenReturn(owner);
+            when(jurorPoolRepository.findByJurorJurorNumberAndPoolPoolNumber(
+                TestConstants.VALID_JUROR_NUMBER, TestConstants.VALID_POOL_NUMBER)).thenReturn(jurorPool);
+
+            assertThrows(MojException.Forbidden.class, () -> jurorRecordService.updateJurorToFailedToAttend(
+                TestConstants.VALID_JUROR_NUMBER, TestConstants.VALID_POOL_NUMBER));
+
+            verify(jurorPool).getOwner();
+            verifyNoMoreInteractions(jurorPool);
+            verify(jurorPoolRepository, never()).save(any());
+            verifyNoInteractions(jurorStatusRepository, jurorAppearanceService, jurorHistoryService);
+        }
+
+
         @Test
         void typical() {
             JurorStatus failedToAttendStatus = new JurorStatus();
@@ -3056,6 +3121,7 @@ class JurorRecordServiceTest {
             JurorStatus status = mock(JurorStatus.class);
             when(status.getStatus()).thenReturn(IJurorStatus.RESPONDED);
             JurorPool jurorPool = mock(JurorPool.class);
+            when(jurorPool.getOwner()).thenReturn("415");
             when(jurorPool.getStatus()).thenReturn(status);
 
             Juror juror = mock(Juror.class);
@@ -3072,6 +3138,7 @@ class JurorRecordServiceTest {
 
             verify(jurorPool, times(1)).setStatus(failedToAttendStatus);
             verify(jurorPool, times(1)).getStatus();
+            verify(jurorPool).getOwner();
             verify(jurorPool, times(1)).getJuror();
             verify(jurorPoolRepository, times(1)).save(jurorPool);
             verify(jurorPoolRepository, times(1)).findByJurorJurorNumberAndPoolPoolNumber(
@@ -3109,6 +3176,7 @@ class JurorRecordServiceTest {
             JurorStatus status = mock(JurorStatus.class);
             when(status.getStatus()).thenReturn(IJurorStatus.JUROR);
             JurorPool jurorPool = mock(JurorPool.class);
+            when(jurorPool.getOwner()).thenReturn("415");
             when(jurorPool.getStatus()).thenReturn(status);
 
             Juror juror = mock(Juror.class);
@@ -3142,6 +3210,7 @@ class JurorRecordServiceTest {
             JurorStatus status = mock(JurorStatus.class);
             when(status.getStatus()).thenReturn(IJurorStatus.RESPONDED);
             JurorPool jurorPool = mock(JurorPool.class);
+            when(jurorPool.getOwner()).thenReturn("415");
             when(jurorPool.getStatus()).thenReturn(status);
 
             Juror juror = mock(Juror.class);
@@ -3181,6 +3250,7 @@ class JurorRecordServiceTest {
             JurorStatus status = mock(JurorStatus.class);
             when(status.getStatus()).thenReturn(IJurorStatus.RESPONDED);
             JurorPool jurorPool = mock(JurorPool.class);
+            when(jurorPool.getOwner()).thenReturn("415");
             when(jurorPool.getStatus()).thenReturn(status);
 
             Juror juror = mock(Juror.class);
@@ -4016,6 +4086,7 @@ class JurorRecordServiceTest {
 
             when(pendingJurorRepository.findById(processPendingJurorRequestDto.getJurorNumber()))
                 .thenReturn(Optional.of(pendingJuror));
+            when(poolRequestRepository.findById("123456789")).thenReturn(Optional.of(getPoolRequest()));
 
             jurorRecordService.processPendingJuror(processPendingJurorRequestDto);
 
@@ -4023,7 +4094,8 @@ class JurorRecordServiceTest {
             verify(pendingJurorStatusRepository, times(1)).findById(any(Character.class));
             verify(pendingJurorRepository, times(1)).save(any(PendingJuror.class));
 
-            verifyNoInteractions(poolRequestRepository);
+            verify(poolRequestRepository).findById("123456789");
+            verifyNoMoreInteractions(poolRequestRepository);
             verifyNoInteractions(jurorRepository);
             verifyNoInteractions(jurorPoolRepository);
 
@@ -4042,6 +4114,7 @@ class JurorRecordServiceTest {
 
             when(pendingJurorRepository.findById(processPendingJurorRequestDto.getJurorNumber()))
                 .thenReturn(Optional.of(pendingJuror));
+            when(poolRequestRepository.findById("123456789")).thenReturn(Optional.of(getPoolRequest()));
 
             MojException.BadRequest exception =
                 assertThrows(MojException.BadRequest.class,
@@ -4053,10 +4126,29 @@ class JurorRecordServiceTest {
 
             verify(pendingJurorRepository, times(1)).findById(any(String.class));
             verifyNoInteractions(pendingJurorStatusRepository);
-            verifyNoInteractions(poolRequestRepository);
+            verify(poolRequestRepository).findById("123456789");
+            verifyNoMoreInteractions(poolRequestRepository);
             verifyNoInteractions(jurorRepository);
             verifyNoInteractions(jurorPoolRepository);
 
+        }
+
+        @ParameterizedTest
+        @EnumSource(ApprovalDecision.class)
+        void negativePendingJurorBelongsToAnotherCourt(ApprovalDecision decision) {
+            TestUtils.mockCourtUser("415", "415", Set.of(Role.SENIOR_JUROR_OFFICER));
+            ProcessPendingJurorRequestDto request = getProcessPendingJurorRequestDto(decision);
+            PendingJuror pendingJuror = getPendingJuror();
+            final String originalNotes = pendingJuror.getNotes();
+            when(pendingJurorRepository.findById(request.getJurorNumber())).thenReturn(Optional.of(pendingJuror));
+            when(poolRequestRepository.findById("123456789")).thenReturn(Optional.of(getPoolRequest("416")));
+
+            assertThrows(MojException.Forbidden.class, () -> jurorRecordService.processPendingJuror(request));
+
+            assertThat(pendingJuror.getNotes()).isEqualTo(originalNotes);
+            assertThat(pendingJuror.getStatus().getCode()).isEqualTo(PendingJurorStatusEnum.QUEUED.getCode());
+            verify(pendingJurorRepository, never()).save(any());
+            verifyNoInteractions(pendingJurorStatusRepository, jurorRepository, jurorPoolRepository);
         }
 
         @Nested
@@ -4108,7 +4200,67 @@ class JurorRecordServiceTest {
                                      .build());
             }
 
+            @Test
+            void negativeCourtUserDoesNotOwnJurorWithoutActivePoolInclude() {
+                TestUtils.mockCourtUser("415");
+                JurorPool otherCourtPool = mock(JurorPool.class);
+                when(otherCourtPool.getOwner()).thenReturn("416");
+                when(jurorPoolRepository.findByJurorJurorNumberAndIsActive(TestConstants.VALID_JUROR_NUMBER, true))
+                    .thenReturn(List.of(otherCourtPool));
+                jurorRecordService = spy(jurorRecordService);
+
+                FilterableJurorDetailsRequestDto request = FilterableJurorDetailsRequestDto.builder()
+                    .jurorNumber(TestConstants.VALID_JUROR_NUMBER)
+                    .include(List.of(
+                        FilterableJurorDetailsRequestDto.IncludeType.PAYMENT_DETAILS,
+                        FilterableJurorDetailsRequestDto.IncludeType.NAME_DETAILS,
+                        FilterableJurorDetailsRequestDto.IncludeType.ADDRESS_DETAILS))
+                    .build();
+
+                assertThrows(MojException.Forbidden.class, () -> jurorRecordService.getJurorDetails(request));
+                verify(jurorRecordService, never()).getJuror(any(), any());
+            }
+
+            @Test
+            void negativeCourtUserDoesNotOwnJurorWithJurorVersion() {
+                TestUtils.mockCourtUser("415");
+                JurorPool otherCourtPool = mock(JurorPool.class);
+                when(otherCourtPool.getOwner()).thenReturn("416");
+                when(jurorPoolRepository.findByJurorJurorNumberAndIsActive(TestConstants.VALID_JUROR_NUMBER, true))
+                    .thenReturn(List.of(otherCourtPool));
+                jurorRecordService = spy(jurorRecordService);
+
+                FilterableJurorDetailsRequestDto request = FilterableJurorDetailsRequestDto.builder()
+                    .jurorNumber(TestConstants.VALID_JUROR_NUMBER)
+                    .jurorVersion(2L)
+                    .include(List.of(FilterableJurorDetailsRequestDto.IncludeType.PAYMENT_DETAILS))
+                    .build();
+
+                assertThrows(MojException.Forbidden.class, () -> jurorRecordService.getJurorDetails(request));
+                verify(jurorRecordService, never()).getJuror(any(), any());
+            }
+
+            @Test
+            void positiveCourtUserOwnsActivePool() {
+                TestUtils.mockCourtUser("415");
+                JurorPool ownedPool = mock(JurorPool.class);
+                when(ownedPool.getOwner()).thenReturn("415");
+                when(jurorPoolRepository.findByJurorJurorNumberAndIsActive(TestConstants.VALID_JUROR_NUMBER, true))
+                    .thenReturn(List.of(ownedPool));
+
+                assertDetailsForRequest(FilterableJurorDetailsRequestDto.builder()
+                                     .jurorNumber(TestConstants.VALID_JUROR_NUMBER)
+                                     .include(List.of(FilterableJurorDetailsRequestDto.IncludeType.NAME_DETAILS))
+                                     .build());
+            }
+
             private void assertAndTrigger(FilterableJurorDetailsRequestDto request) {
+                TestUtils.mockBureauUser();
+                assertDetailsForRequest(request);
+                verifyNoInteractions(jurorPoolRepository);
+            }
+
+            private void assertDetailsForRequest(FilterableJurorDetailsRequestDto request) {
                 Juror juror = mock(Juror.class);
                 PaymentDetails paymentDetails = mock(PaymentDetails.class);
                 paymentDetailsMockedStatic = mockStatic(PaymentDetails.class);
@@ -4223,9 +4375,13 @@ class JurorRecordServiceTest {
         }
 
         private PoolRequest getPoolRequest() {
+            return getPoolRequest("415");
+        }
+
+        private PoolRequest getPoolRequest(String owner) {
             return PoolRequest.builder()
                 .poolNumber("123456789")
-                .owner("123456789")
+                .owner(owner)
                 .courtLocation(new CourtLocation())
                 .newRequest('N')
                 .returnDate(LocalDate.of(2021, 1, 1))
@@ -4584,5 +4740,145 @@ class JurorRecordServiceTest {
         bureauJurorDetailDto.setJurorNumber(jurorNumber);
 
         return bureauJurorDetailDto;
+    }
+
+    @Nested
+    class SummonsResponseRecordUpdates {
+
+        @Test
+        void refreshesQueuedSummonsWhenTheResponseChangesTheJurorsAddress() {
+            JurorPool jurorPool = createValidJurorPool(VALID_JUROR_NUMBER, BUREAU_OWNER);
+            final Juror juror = jurorPool.getJuror();
+            DigitalResponse response = DigitalResponse.builder().addressLine1("9 Sample Street")
+                .addressLine2("Example District").postcode("ZZ1 1ZZ").build();
+            doReturn(response).when(jurorResponseCommonRepositoryMod).findByJurorNumber(VALID_JUROR_NUMBER);
+            BulkPrintData queuedLetter = createBulkPrintData(FormCode.ENG_DBD_SUMMONS);
+            doReturn(List.of(queuedLetter, queuedLetter)).when(printDataService)
+                .getLettersQueuedForJuror(VALID_JUROR_NUMBER);
+            JurorHistory history = new JurorHistory();
+            history.setHistoryCode(HistoryCodeMod.SUMMONS_REPRINTED);
+            doReturn(List.of(history)).when(jurorHistoryRepository)
+                .findByJurorNumberAndDateCreatedGreaterThanEqual(eq(VALID_JUROR_NUMBER), any(LocalDateTime.class));
+
+            jurorRecordService.updateJurorAddressFromResponse(jurorPool);
+
+            assertThat(juror.getAddressLine1()).isEqualTo("9 Sample Street");
+            assertThat(juror.getAddressLine2()).isEqualTo("Example District");
+            assertThat(juror.getPostcode()).isEqualTo("ZZ1 1ZZ");
+            verify(jurorRepository).save(juror);
+            verify(jurorHistoryService).createEditChangeOfPersonalDetailsHistory(
+                jurorPool, VALID_JUROR_NUMBER, jurorPool.getPoolNumber(), "Address Changed");
+            verify(printDataService).removeQueuedLetterForJuror(jurorPool, List.of(FormCode.ENG_DBD_SUMMONS));
+            verify(printDataService).reprintDbdSummonsLetter(jurorPool);
+            verify(jurorHistoryRepository).delete(history);
+        }
+
+        @Test
+        void skipsAddressUpdatesWhenTheResponseHasTheExistingAddress() {
+            JurorPool jurorPool = createValidJurorPool(VALID_JUROR_NUMBER, BUREAU_OWNER);
+            DigitalResponse response = DigitalResponse.builder().postcode(jurorPool.getJuror().getPostcode()).build();
+            doReturn(response).when(jurorResponseCommonRepositoryMod).findByJurorNumber(VALID_JUROR_NUMBER);
+
+            jurorRecordService.updateJurorAddressFromResponse(jurorPool);
+
+            verifyNoInteractions(jurorRepository, jurorHistoryService, printDataService);
+        }
+
+        @ParameterizedTest
+        @ValueSource(booleans = {true, false})
+        void showsTheReplyChannelAndStatusForTheAvailableResponse(boolean digital) {
+            JurorPool jurorPool = createValidJurorPool(VALID_JUROR_NUMBER, COURT_OWNER);
+            LocalDateTime received = LocalDateTime.of(2026, 3, 2, 10, 30);
+            doReturn(jurorPool.getCourt()).when(courtLocationService).getCourtLocation(LOC_CODE);
+            doReturn(jurorPool).when(jurorPoolRepository)
+                .findByJurorNumberAndIsActiveAndCourt(VALID_JUROR_NUMBER, true, jurorPool.getCourt());
+            if (digital) {
+                doReturn(DigitalResponse.builder().dateReceived(received).build()).when(jurorResponseRepository)
+                    .findByJurorNumber(VALID_JUROR_NUMBER);
+            } else {
+                doReturn(PaperResponse.builder().dateReceived(received).build()).when(jurorPaperResponseRepository)
+                    .findByJurorNumber(VALID_JUROR_NUMBER);
+            }
+
+            JurorSummonsReplyResponseDto result = jurorRecordService.getJurorSummonsReply(
+                buildPayload(COURT_OWNER), VALID_JUROR_NUMBER, LOC_CODE);
+
+            assertThat(result.getReplyMethod()).isEqualTo(digital ? "DIGITAL" : "PAPER");
+            assertThat(result.getReplyStatus()).isEqualTo(ProcessingStatus.TODO.getDescription());
+            assertThat(result.getReplyDate()).isEqualTo(received.toLocalDate());
+            assertThat(result.getCommonDetails().getJurorNumber()).isEqualTo(VALID_JUROR_NUMBER);
+        }
+
+        @ParameterizedTest
+        @ValueSource(booleans = {true, false})
+        void usesTheHistoricalPaperReplyOnlyWhenAResponseEventExists(boolean historicalReply) {
+            JurorPool jurorPool = createValidJurorPool(VALID_JUROR_NUMBER, COURT_OWNER);
+            doReturn(jurorPool.getCourt()).when(courtLocationService).getCourtLocation(LOC_CODE);
+            doReturn(jurorPool).when(jurorPoolRepository)
+                .findByJurorNumberAndIsActiveAndCourt(VALID_JUROR_NUMBER, true, jurorPool.getCourt());
+            JurorHistory entry = new JurorHistory();
+            entry.setHistoryCode(historicalReply ? HistoryCodeMod.RESPONDED_POSITIVELY
+                : HistoryCodeMod.SUMMONS_REPRINTED);
+            doReturn(List.of(entry)).when(jurorHistoryRepository)
+                .findByJurorNumberAndDateCreatedGreaterThanEqual(eq(VALID_JUROR_NUMBER), any(LocalDate.class));
+
+            JurorSummonsReplyResponseDto result = jurorRecordService.getJurorSummonsReply(
+                buildPayload(COURT_OWNER), VALID_JUROR_NUMBER, LOC_CODE);
+
+            assertThat(result.getReplyMethod()).isEqualTo(historicalReply ? "PAPER" : "RESPONSE N/A");
+            assertThat(result.getReplyDate()).isNull();
+        }
+
+        @ParameterizedTest
+        @ValueSource(booleans = {true, false})
+        void storesTheOpticReferenceAndMarksTheResponseAsAwaitingTheCourt(boolean digital) {
+            JurorPool jurorPool = createValidJurorPool(VALID_JUROR_NUMBER, COURT_OWNER);
+            JurorOpticRefRequestDto request = opticReferenceRequest(jurorPool);
+            ReplyType type = new ReplyType(digital ? "Digital" : "Paper", "Sample response");
+            if (digital) {
+                DigitalResponse response = DigitalResponse.builder().jurorNumber(VALID_JUROR_NUMBER)
+                    .processingComplete(false).replyType(type).build();
+                doReturn(response).when(jurorResponseCommonRepositoryMod).findByJurorNumber(VALID_JUROR_NUMBER);
+                doReturn(Optional.of(jurorPool.getJuror())).when(jurorRepository).findById(VALID_JUROR_NUMBER);
+
+                jurorRecordService.createJurorOpticReference(buildPayload(COURT_OWNER), request);
+
+                assertThat(response.getProcessingStatus()).isEqualTo(ProcessingStatus.AWAITING_COURT_REPLY);
+                verify(jurorResponseRepository).save(response);
+            } else {
+                PaperResponse response = PaperResponse.builder().jurorNumber(VALID_JUROR_NUMBER)
+                    .processingComplete(false).replyType(type).build();
+                doReturn(response).when(jurorResponseCommonRepositoryMod).findByJurorNumber(VALID_JUROR_NUMBER);
+                doReturn(Optional.of(jurorPool.getJuror())).when(jurorRepository).findById(VALID_JUROR_NUMBER);
+
+                jurorRecordService.createJurorOpticReference(buildPayload(COURT_OWNER), request);
+
+                assertThat(response.getProcessingStatus()).isEqualTo(ProcessingStatus.AWAITING_COURT_REPLY);
+                verify(jurorPaperResponseRepository).save(response);
+            }
+
+            assertThat(jurorPool.getJuror().getOpticRef()).isEqualTo("00012345");
+            verify(jurorRepository).save(jurorPool.getJuror());
+        }
+
+        @Test
+        void rejectsTheOpticReferenceForACompletedSummonsResponse() {
+            JurorPool jurorPool = createValidJurorPool(VALID_JUROR_NUMBER, COURT_OWNER);
+            DigitalResponse response = DigitalResponse.builder().processingComplete(true).build();
+            doReturn(response).when(jurorResponseCommonRepositoryMod).findByJurorNumber(VALID_JUROR_NUMBER);
+
+            assertThatExceptionOfType(MojException.BusinessRuleViolation.class)
+                .isThrownBy(() -> jurorRecordService.createJurorOpticReference(
+                    buildPayload(COURT_OWNER), opticReferenceRequest(jurorPool)));
+            verifyNoInteractions(jurorRepository, jurorResponseRepository, jurorPaperResponseRepository);
+        }
+
+        private JurorOpticRefRequestDto opticReferenceRequest(JurorPool jurorPool) {
+            JurorOpticRefRequestDto request = new JurorOpticRefRequestDto();
+            request.setJurorNumber(VALID_JUROR_NUMBER);
+            request.setPoolNumber(jurorPool.getPoolNumber());
+            request.setOpticReference("00012345");
+            return request;
+        }
     }
 }

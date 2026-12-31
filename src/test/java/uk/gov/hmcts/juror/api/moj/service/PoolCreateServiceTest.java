@@ -21,6 +21,7 @@ import uk.gov.hmcts.juror.api.config.bureau.BureauJwtPayload;
 import uk.gov.hmcts.juror.api.juror.domain.CourtLocation;
 import uk.gov.hmcts.juror.api.juror.domain.WelshCourtLocation;
 import uk.gov.hmcts.juror.api.juror.domain.WelshCourtLocationRepository;
+import uk.gov.hmcts.juror.api.moj.controller.request.CoronerPoolAddCitizenRequestDto;
 import uk.gov.hmcts.juror.api.moj.controller.request.CoronerPoolRequestDto;
 import uk.gov.hmcts.juror.api.moj.controller.request.NilPoolRequestDto;
 import uk.gov.hmcts.juror.api.moj.controller.request.PoolCreateRequestDto;
@@ -29,6 +30,7 @@ import uk.gov.hmcts.juror.api.moj.controller.request.PoolRequestDto;
 import uk.gov.hmcts.juror.api.moj.controller.response.CoronerPoolItemDto;
 import uk.gov.hmcts.juror.api.moj.controller.response.PoolRequestItemDto;
 import uk.gov.hmcts.juror.api.moj.domain.CoronerPool;
+import uk.gov.hmcts.juror.api.moj.domain.CoronerPoolDetail;
 import uk.gov.hmcts.juror.api.moj.domain.FilterPoolMember;
 import uk.gov.hmcts.juror.api.moj.domain.HistoryCode;
 import uk.gov.hmcts.juror.api.moj.domain.IJurorStatus;
@@ -46,6 +48,7 @@ import uk.gov.hmcts.juror.api.moj.domain.SortMethod;
 import uk.gov.hmcts.juror.api.moj.domain.Voters;
 import uk.gov.hmcts.juror.api.moj.enumeration.HistoryCodeMod;
 import uk.gov.hmcts.juror.api.moj.enumeration.ReplyMethod;
+import uk.gov.hmcts.juror.api.moj.exception.MojException;
 import uk.gov.hmcts.juror.api.moj.exception.PoolCreateException;
 import uk.gov.hmcts.juror.api.moj.repository.CoronerPoolDetailRepository;
 import uk.gov.hmcts.juror.api.moj.repository.CoronerPoolRepository;
@@ -78,7 +81,8 @@ import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
-@SuppressWarnings("unchecked")
+@SuppressWarnings({"unchecked", "PMD.ExcessiveImports", "PMD.CouplingBetweenObjects",
+    "PMD.TooManyMethods", "PMD.TooManyFields"})
 class PoolCreateServiceTest {
 
     @Mock
@@ -135,6 +139,7 @@ class PoolCreateServiceTest {
         if (mockStaticPaginationUtil != null) {
             mockStaticPaginationUtil.close();
         }
+        TestUtils.afterAll();
     }
 
     @Test
@@ -416,6 +421,7 @@ class PoolCreateServiceTest {
 
     @Test
     void testCreateNilPoolHappy() {
+        TestUtils.mockCourtUser("415");
 
         String owner = "415";
         CourtLocation courtLocation = createValidPoolRequest("415220110").getCourtLocation();
@@ -468,6 +474,49 @@ class PoolCreateServiceTest {
     }
 
     @Test
+    void testCreateNilPoolOtherCourtForbidden() {
+        TestUtils.mockCourtUser("416");
+        CourtLocation court = createValidPoolRequest("415220110").getCourtLocation();
+        NilPoolRequestDto request = createValidNilPoolRequestDto();
+        Mockito.when(courtLocationService.getCourtLocation(Mockito.any())).thenReturn(court);
+
+        assertThatExceptionOfType(MojException.Forbidden.class)
+            .isThrownBy(() -> poolCreateService.createNilPool("416", request));
+
+        Mockito.verifyNoInteractions(poolRequestRepository, poolTypeRepository, poolHistoryRepository);
+    }
+
+    @Test
+    void testCreateNilPoolOtherCourtByNameForbidden() {
+        TestUtils.mockCourtUser("416");
+        CourtLocation court = createValidPoolRequest("415220110").getCourtLocation();
+        NilPoolRequestDto request = createValidNilPoolRequestDto();
+        request.setLocationCode(null);
+        Mockito.when(courtLocationService.getCourtLocationByName(Mockito.any())).thenReturn(court);
+
+        assertThatExceptionOfType(MojException.Forbidden.class)
+            .isThrownBy(() -> poolCreateService.createNilPool("416", request));
+
+        Mockito.verifyNoInteractions(poolRequestRepository, poolTypeRepository, poolHistoryRepository);
+    }
+
+    @Test
+    void testCreateNilPoolBureauAnyCourt() {
+        TestUtils.mockBureauUser();
+        CourtLocation court = createValidPoolRequest("415220110").getCourtLocation();
+        NilPoolRequestDto request = createValidNilPoolRequestDto();
+        Mockito.when(courtLocationService.getCourtLocation(Mockito.any())).thenReturn(court);
+
+        poolCreateService.createNilPool("400", request);
+
+        ArgumentCaptor<PoolRequest> saved = ArgumentCaptor.forClass(PoolRequest.class);
+        Mockito.verify(poolRequestRepository).save(saved.capture());
+        assertThat(saved.getValue().getCourtLocation().getLocCode()).isEqualTo("415");
+        assertThat(saved.getValue().getOwner()).isEqualTo("400");
+        assertThat(saved.getValue().isNilPool()).isTrue();
+    }
+
+    @Test
     void testConvertNilPoolHappy() {
         String bureauOwner = "400";
         NilPoolRequestDto nilPoolRequestDto = createValidNilPoolRequestDto();
@@ -482,6 +531,7 @@ class PoolCreateServiceTest {
         Mockito.when(courtLocationService.getCourtLocation(Mockito.any())).thenReturn(courtLocation);
 
         String courtOwner = "415";
+        TestUtils.mockCourtUser(courtOwner);
         poolCreateService.createNilPool(courtOwner, nilPoolRequestDto);
 
         BureauJwtPayload payload = buildPayload(bureauOwner);
@@ -956,5 +1006,68 @@ class PoolCreateServiceTest {
         Mockito.lenient().when(data.get(QJurorPool.jurorPool.nextDate)).thenReturn(LocalDate.now());
 
         return data;
+    }
+
+    @Test
+    void selectsOnlyTheRequestedCoronerPoolMembersAndReleasesTheVoterLock() {
+        String pool = "926030001";
+        String court = "415";
+        String postcode = "ZZ1";
+        Voters first = new Voters();
+        first.setFirstName("Sample");
+        first.setLastName("Voter");
+        first.setAddress("1 Example Street");
+        first.setPostcode("ZZ1 1ZZ");
+        final CoronerPoolAddCitizenRequestDto request = new CoronerPoolAddCitizenRequestDto(pool, court,
+            List.of(new CoronerPoolAddCitizenRequestDto.PostCodeAndNumbers(postcode, 1)));
+        Mockito.when(courtLocationService.getVotersLock(court)).thenReturn(true);
+        Mockito.when(courtLocationService.releaseVotersLock(court)).thenReturn(true);
+        Mockito.when(votersServiceImpl.getVotersForCoronerPool(postcode, 1, court))
+            .thenReturn(List.of(first, new Voters()));
+        Mockito.when(jurorRepository.getJurorSequenceNumber()).thenReturn(123L);
+
+        poolCreateService.addCitizensToCoronerPool("400", request);
+
+        ArgumentCaptor<CoronerPoolDetail> saved = ArgumentCaptor.forClass(CoronerPoolDetail.class);
+        Mockito.verify(coronerPoolDetailRepository).save(saved.capture());
+        assertThat(saved.getValue().getPoolNumber()).isEqualTo(pool);
+        assertThat(saved.getValue().getJurorNumber()).isEqualTo("000000123");
+        assertThat(saved.getValue().getFirstName()).isEqualTo("Sample");
+        assertThat(saved.getValue().getAddressLine1()).isEqualTo("1 Example Street");
+        assertThat(saved.getValue().getPostcode()).isEqualTo("ZZ1 1ZZ");
+        Mockito.verify(votersServiceImpl).markVotersAsSelected(Mockito.eq(List.of(first)), Mockito.any());
+        Mockito.verify(courtLocationService).releaseVotersLock(court);
+    }
+
+    @Test
+    void releasesTheVoterLockWhenThereAreTooFewEligibleCoronerPoolMembers() {
+        String court = "415";
+        String postcode = "ZZ1";
+        CoronerPoolAddCitizenRequestDto request = new CoronerPoolAddCitizenRequestDto("926030001", court,
+            List.of(new CoronerPoolAddCitizenRequestDto.PostCodeAndNumbers(postcode, 2)));
+        Mockito.when(courtLocationService.getVotersLock(court)).thenReturn(true);
+        Mockito.when(votersServiceImpl.getVotersForCoronerPool(postcode, 2, court)).thenReturn(List.of(new Voters()));
+
+        assertThatExceptionOfType(MojException.BusinessRuleViolation.class)
+            .isThrownBy(() -> poolCreateService.addCitizensToCoronerPool("400", request))
+            .withMessage("Not enough voters found to create a pool");
+
+        Mockito.verify(courtLocationService).releaseVotersLock(court);
+        Mockito.verify(coronerPoolDetailRepository, Mockito.never()).save(Mockito.any());
+    }
+
+    @Test
+    void rejectsAnEmptyOrOversizedCoronerPoolAdditionBeforeLockingVoters() {
+        String pool = "926030001";
+        CoronerPoolAddCitizenRequestDto empty = new CoronerPoolAddCitizenRequestDto(pool, "415", List.of());
+        assertThatExceptionOfType(PoolCreateException.InvalidAddCitizensToCoronersPool.class)
+            .isThrownBy(() -> poolCreateService.addCitizensToCoronerPool("400", empty));
+
+        CoronerPoolAddCitizenRequestDto oversized = new CoronerPoolAddCitizenRequestDto(pool, "415",
+            List.of(new CoronerPoolAddCitizenRequestDto.PostCodeAndNumbers("ZZ1", 100)));
+        Mockito.when(coronerPoolDetailRepository.countByPoolNumber(pool)).thenReturn(200);
+        assertThatExceptionOfType(PoolCreateException.InvalidAddCitizensToCoronersPool.class)
+            .isThrownBy(() -> poolCreateService.addCitizensToCoronerPool("400", oversized));
+        Mockito.verifyNoInteractions(courtLocationService, votersServiceImpl);
     }
 }

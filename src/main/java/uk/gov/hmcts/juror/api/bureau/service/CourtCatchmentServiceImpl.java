@@ -40,7 +40,7 @@ public class CourtCatchmentServiceImpl implements CourtCatchmentService {
         if (jurorResponse.getPostcode() != null && !jurorResponse.getPostcode().isEmpty()) {
 
             String postCode = jurorResponse.getPostcode();
-            log.info("Post code from juror response {}", postCode);
+            log.info("Using postcode from response for juror {}", jurorNumber);
 
             //Get new courtCatchmentCode
             String responseCourtCatchmentCode = getCourtCatchmentCode(postCode);

@@ -100,6 +100,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static uk.gov.hmcts.juror.api.config.FeatureFlagConfigurationProperties.DIGITAL_BY_DEFAULT_FEATURE_FLAG;
 import static uk.gov.hmcts.juror.api.moj.domain.CurrentlyDeferredQueries.filterByCourtAndDate;
@@ -2797,6 +2798,55 @@ class ManageDeferralsServiceTest {
         assertThat(summaryDto.getDeferralOptions().getFirst().getUtilisation()).isEqualTo(4);
         assertThat(summaryDto.getDeferralOptions().getFirst().getUtilisationDescription())
             .isEqualTo(PoolUtilisationDescription.NEEDED);
+    }
+
+    @Nested
+    class AvailablePoolsCourtAccess {
+
+        @Test
+        void findActivePoolsForCourtLocationPermittedCourt() {
+            BureauJwtPayload payload = TestUtils.createJwt("415", "COURT_USER", "1", List.of("415", "416"));
+            doReturn(new ArrayList<>()).when(poolRequestRepository).findActivePoolsForDateRange(
+                any(), any(), any(), any(), anyBoolean());
+
+            manageDeferralsService.findActivePoolsForCourtLocation(payload, "416");
+
+            verify(poolRequestRepository).findActivePoolsForDateRange(eq("415"), eq("416"), any(), any(), eq(false));
+        }
+
+        @Test
+        void findActivePoolsForCourtLocationOtherCourtForbidden() {
+            BureauJwtPayload payload = TestUtils.createJwt("415", "COURT_USER", "1", List.of("415"));
+
+            assertThatExceptionOfType(MojException.Forbidden.class).isThrownBy(() ->
+                manageDeferralsService.findActivePoolsForCourtLocation(payload, "416"));
+
+            verifyNoInteractions(poolRequestRepository);
+        }
+
+        @Test
+        void availablePoolsByCourtLocationCodeAndJurorNumberOtherCourtForbidden() {
+            BureauJwtPayload payload = TestUtils.createJwt("415", "COURT_USER", "1", List.of("415"));
+
+            assertThatExceptionOfType(MojException.Forbidden.class).isThrownBy(() ->
+                manageDeferralsService.getAvailablePoolsByCourtLocationCodeAndJurorNumber(payload, "416", "123456789"));
+
+            verifyNoInteractions(poolRequestRepository, jurorPoolRepository, digitalResponseRepository);
+        }
+
+        @Test
+        void availablePoolsMissingStaffForbidden() {
+            BureauJwtPayload payload = TestUtils.createJwt("415", "COURT_USER");
+            payload.setStaff(null);
+
+            assertThatExceptionOfType(MojException.Forbidden.class).isThrownBy(() ->
+                manageDeferralsService.findActivePoolsForCourtLocation(payload, "415"));
+            assertThatExceptionOfType(MojException.Forbidden.class).isThrownBy(() ->
+                manageDeferralsService.getAvailablePoolsByCourtLocationCodeAndJurorNumber(payload, "415", "123456789"));
+
+            verifyNoInteractions(poolRequestRepository, jurorPoolRepository, digitalResponseRepository);
+        }
+
     }
 
     //Method under test: getAvailablePoolsByCourtLocationCodeAndJurorNumber (START)

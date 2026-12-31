@@ -470,6 +470,51 @@ class JurorManagementControllerITest extends AbstractIntegrationTest {
     }
 
     @Nested
+    @Sql({"/db/mod/truncate.sql", "/db/jurormanagement/UpdateAttendanceDetails.sql"})
+    class AttendanceCourtAccess {
+        private UpdateAttendanceDto.CommonData commonData() {
+            UpdateAttendanceDto.CommonData common = new UpdateAttendanceDto.CommonData();
+            common.setStatus(UpdateAttendanceStatus.CONFIRM_ATTENDANCE);
+            common.setAttendanceDate(now().minusDays(1));
+            common.setLocationCode("416");
+            common.setSingleJuror(false);
+            return common;
+        }
+
+        @Test
+        void bulkConfirmationOtherCourtForbidden() {
+            UpdateAttendanceDto request = new UpdateAttendanceDto();
+            request.setCommonData(commonData());
+            request.setJuror(Collections.emptyList());
+            ResponseEntity<String> response = restTemplate.exchange(new RequestEntity<>(request, httpHeaders,
+                PATCH, URI.create(URL_ATTENDANCE)), String.class);
+
+            assertThat(response.getStatusCode()).isEqualTo(FORBIDDEN);
+        }
+
+        @Test
+        void absenceOtherCourtForbidden() {
+            ResponseEntity<String> response = restTemplate.exchange(new RequestEntity<>(commonData(), httpHeaders,
+                HttpMethod.PUT,
+                URI.create("/api/v1/moj/juror-management/mark-as-absent")), String.class);
+
+            assertThat(response.getStatusCode()).isEqualTo(FORBIDDEN);
+        }
+
+        @Test
+        void absenceBureauUserForbidden() {
+            httpHeaders.set(HttpHeaders.AUTHORIZATION, createJwtBureau("BUREAU_USER"));
+            UpdateAttendanceDto.CommonData common = commonData();
+            common.setLocationCode("415");
+            ResponseEntity<String> response = restTemplate.exchange(new RequestEntity<>(common, httpHeaders,
+                HttpMethod.PUT,
+                URI.create("/api/v1/moj/juror-management/mark-as-absent")), String.class);
+
+            assertThat(response.getStatusCode()).isEqualTo(FORBIDDEN);
+        }
+    }
+
+    @Nested
     @DisplayName("GET Retrieve attendance")
     @Sql({"/db/mod/truncate.sql", "/db/jurormanagement/RetrieveAttendanceDetails.sql"})
     class RetrieveAttendance {

@@ -11,6 +11,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
+import uk.gov.hmcts.juror.api.jurorer.domain.LaUserStatus;
 import uk.gov.hmcts.juror.api.validation.ValidationConstants;
 
 import java.time.LocalDateTime;
@@ -38,6 +39,8 @@ public class LaUserDetailsDto {
         private String laCode;
 
         private boolean isActive;
+
+        private LaUserStatus status;
 
         @JsonFormat(pattern = ValidationConstants.DATETIME_FORMAT)
         private LocalDateTime lastSignIn;

@@ -319,17 +319,17 @@ public class StraightThroughProcessorServiceImpl implements StraightThroughProce
         }
 
         if (hasNonNullablePropertyChanged(juror.getFirstName(), paperResponse.getFirstName())) {
-            log.debug("First Name does not match: {} - {}", juror.getFirstName(), paperResponse.getFirstName());
+            log.debug("First Name does not match for juror {}", juror.getJurorNumber());
             return false;
         }
 
         if (hasNonNullablePropertyChanged(juror.getLastName(), paperResponse.getLastName())) {
-            log.debug("Last Name does not match: {} - {}", juror.getLastName(), paperResponse.getLastName());
+            log.debug("Last Name does not match for juror {}", juror.getJurorNumber());
             return false;
         }
 
         if (hasNonNullablePropertyChanged(juror.getPostcode(), paperResponse.getPostcode())) {
-            log.debug("Postcode does not match: {} - {}", juror.getPostcode(), paperResponse.getPostcode());
+            log.debug("Postcode does not match for juror {}", juror.getJurorNumber());
             return false;
         }
 

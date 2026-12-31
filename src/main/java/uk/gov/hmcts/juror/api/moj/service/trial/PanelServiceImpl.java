@@ -236,13 +236,14 @@ public class PanelServiceImpl implements PanelService {
         }
 
         EmpanelListDto empanelListDto = new EmpanelListDto();
-        List<EmpanelDetailsDto> detailsDtoList = new ArrayList<>();
         empanelListDto.setTotalJurorsForEmpanel(numberRequested);
         List<Panel> panelList =
             panelRepository.findByTrialTrialNumberAndTrialCourtLocationLocCode(trialNumber, locCode);
-        for (Panel panel : panelList) {
-            detailsDtoList.add(createEmpanelDetailsDto(panel));
-        }
+        List<EmpanelDetailsDto> detailsDtoList = panelList.stream()
+            .filter(panel -> panel.getResult() == null)
+            .filter(panel -> !panel.isCompleted())
+            .map(this::createEmpanelDetailsDto)
+            .collect(Collectors.toList());
         empanelListDto.setEmpanelList(detailsDtoList);
         return empanelListDto;
     }

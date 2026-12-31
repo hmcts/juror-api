@@ -706,6 +706,7 @@ public class ManageDeferralsServiceImpl implements ManageDeferralsService {
 
     @Override
     public DeferralOptionsDto findActivePoolsForCourtLocation(BureauJwtPayload payload, String courtLocation) {
+        validateCourtLocationAccess(payload, courtLocation);
         DeferralOptionsDto.OptionSummaryDto poolSummary = new DeferralOptionsDto.OptionSummaryDto();
         LocalDate weekCommencing = DateUtils.getStartOfWeekFromDate(LocalDate.now());
         poolSummary.setWeekCommencing(weekCommencing);
@@ -764,10 +765,7 @@ public class ManageDeferralsServiceImpl implements ManageDeferralsService {
         }
 
         String owner = payload.getOwner();
-        if (!JurorDigitalApplication.JUROR_OWNER.equalsIgnoreCase(owner)
-            && !payload.getStaff().getCourts().contains(locationCode)) {
-            throw new MojException.Forbidden("User does not have access to this court location", null);
-        }
+        validateCourtLocationAccess(payload, locationCode);
 
         DeferralOptionsDto response = new DeferralOptionsDto();
         log.debug("Juror {}: Find available pools for court location {} to defer into ", jurorNumber, locationCode);
@@ -818,6 +816,7 @@ public class ManageDeferralsServiceImpl implements ManageDeferralsService {
                                                                                  String courtLocationCode,
                                                                                  String jurorNumber) {
         log.trace("Juror {}: Enter getAvailablePoolsByCourtLocationCodeAndJurorNumber", jurorNumber);
+        validateCourtLocationAccess(payload, courtLocationCode);
 
         List<String> preferredDeferralDatesAsString = getPreferredDeferralDates(jurorNumber, payload);
         if (preferredDeferralDatesAsString.isEmpty()) {
@@ -836,6 +835,14 @@ public class ManageDeferralsServiceImpl implements ManageDeferralsService {
 
         log.trace("Juror {}: Exit getAvailablePoolsByCourtLocationCodeAndJurorNumber", jurorNumber);
         return deferralOptions;
+    }
+
+    private void validateCourtLocationAccess(BureauJwtPayload payload, String locationCode) {
+        if (!JurorDigitalApplication.JUROR_OWNER.equalsIgnoreCase(payload.getOwner())
+            && (payload.getStaff() == null || payload.getStaff().getCourts() == null
+            || !payload.getStaff().getCourts().contains(locationCode))) {
+            throw new MojException.Forbidden("User does not have access to this court location", null);
+        }
     }
 
     @Override

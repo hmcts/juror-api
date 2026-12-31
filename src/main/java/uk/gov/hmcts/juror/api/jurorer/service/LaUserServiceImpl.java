@@ -6,11 +6,14 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import uk.gov.hmcts.juror.api.jurorer.client.EntraInvitationClient;
 import uk.gov.hmcts.juror.api.jurorer.controller.dto.ExportLaEmailAddressResponseDto;
 import uk.gov.hmcts.juror.api.jurorer.controller.dto.LaJwtDto;
+import uk.gov.hmcts.juror.api.jurorer.controller.dto.LaUserCreationDto;
 import uk.gov.hmcts.juror.api.jurorer.controller.dto.LaUserDetailsDto;
 import uk.gov.hmcts.juror.api.jurorer.domain.LaRoles;
 import uk.gov.hmcts.juror.api.jurorer.domain.LaUser;
+import uk.gov.hmcts.juror.api.jurorer.domain.LaUserStatus;
 import uk.gov.hmcts.juror.api.jurorer.domain.LocalAuthority;
 import uk.gov.hmcts.juror.api.jurorer.repository.LaUserRepository;
 import uk.gov.hmcts.juror.api.jurorer.repository.LocalAuthorityRepository;
@@ -18,6 +21,7 @@ import uk.gov.hmcts.juror.api.moj.exception.MojException;
 import uk.gov.hmcts.juror.api.moj.service.JwtService;
 import uk.gov.hmcts.juror.api.moj.utils.SecurityUtil;
 
+import java.net.URI;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -39,6 +43,8 @@ public class LaUserServiceImpl implements LaUserService {
     private final LaUserRepository userRepository;
     private final LocalAuthorityRepository localAuthorityRepository;
     private final JwtService jwtService;
+    private final EntraInvitationClient entraInvitationClient;
+    private final LaNotificationService laNotificationService;
 
     @Value("${jwt.secret.er-portal}")
     private String erPortalSecret;
@@ -67,20 +73,22 @@ public class LaUserServiceImpl implements LaUserService {
     @Override
     @Transactional(readOnly = true)
     public String getObjectIdByEmail(String email) {
-        List<String> objectIds = userRepository.findByUsernameIgnoreCase(email).stream()
+        return findObjectId(userRepository.findByUsernameIgnoreCase(email))
+            .orElseThrow(() -> new MojException.NotFound("User object ID not found", null));
+    }
+
+    private Optional<String> findObjectId(List<LaUser> memberships) {
+        List<String> objectIds = memberships.stream()
             .map(LaUser::getObjectId)
             .filter(id -> id != null && !id.isBlank())
             .map(id -> id.toLowerCase(Locale.ROOT))
             .distinct()
             .toList();
 
-        if (objectIds.isEmpty()) {
-            throw new MojException.NotFound("User object ID not found", null);
-        }
         if (objectIds.size() > 1) {
             throw new MojException.InternalServerError("User has inconsistent object IDs", null);
         }
-        return objectIds.getFirst();
+        return objectIds.stream().findFirst();
     }
 
     @Override
@@ -116,16 +124,19 @@ public class LaUserServiceImpl implements LaUserService {
         claims.put("role", List.of(LaRoles.LA_USER.toString()));
         claims.put("localAuthorities", userLaCodes);
 
-        user.setLastLoggedIn(LocalDateTime.now());
-        userRepository.save(user);
-
-        String jwt = jwtService.generateJwtToken(user.getUsername(),
+        final String jwt = jwtService.generateJwtToken(user.getUsername(),
                                                  "juror-api",
                                                  null,
                                                  timeUnitToMilliseconds(erPortalExpiry),
                                                  jwtService.getSigningKey(erPortalSecret),
                                                  claims);
 
+        userRepository.lockUserByEmail(user.getUsername().toLowerCase(Locale.ROOT));
+        userRepository.lockUserByObjectId(user.getObjectId());
+        if (userRepository.recordSuccessfulLogin(user.getObjectId(), laCode, LocalDateTime.now()) == 0) {
+            throw new MojException.Forbidden("User no longer has access", null);
+        }
+        userRepository.deleteInvitation(user.getObjectId());
         return new LaJwtDto(jwt);
     }
 
@@ -174,11 +185,124 @@ public class LaUserServiceImpl implements LaUserService {
             .username(user.getUsername())
             .laCode(localAuthority.getLaCode())
             .isActive(user.isActive())
+            .status(user.getStatus())
             .lastSignIn(user.getLastLoggedIn())
             .build()
         ).toList();
 
         return new LaUserDetailsDto(userDetailsList);
+    }
+
+    @Override
+    @Transactional
+    public Optional<LaUserCreationDto> createLaUser(String email, String laCode) {
+        LocalAuthority localAuthority = requireActiveLocalAuthority(laCode);
+        String username = email.toLowerCase(Locale.ROOT);
+        String emailDomain = username.substring(username.lastIndexOf('@') + 1);
+        if (!userRepository.isEmailDomainAllowed(emailDomain)) {
+            throw new MojException.Forbidden("The LA user email domain is not allowed", null);
+        }
+
+        userRepository.lockUserByEmail(username);
+        if (userRepository.existsByUsernameIgnoreCaseAndLocalAuthority(username, localAuthority)) {
+            return Optional.empty();
+        }
+
+        List<LaUser> memberships = userRepository.findByUsernameIgnoreCase(username);
+        LaUserCreationDto user = findObjectId(memberships)
+            .map(objectId -> new LaUserCreationDto(objectId, null))
+            .orElseGet(() -> entraInvitationClient.invite(username));
+        userRepository.lockUserByObjectId(user.getObjectId());
+        String status = invitationStatus(user, memberships).name();
+        if (userRepository.insertUserWithCreationAudit(
+            username, laCode, SecurityUtil.getActiveLogin(), user.getObjectId(), status) == 0) {
+            return Optional.empty();
+        }
+        userRepository.assignMissingIdentities(username, user.getObjectId(), status);
+        if (user.getInviteRedeemUrl() != null) {
+            userRepository.saveInvitation(user.getObjectId(), username, user.getInviteRedeemUrl().toString());
+        }
+        return Optional.of(user);
+    }
+
+    private LaUserStatus invitationStatus(LaUserCreationDto user, List<LaUser> memberships) {
+        if (user.getInviteRedeemUrl() != null) {
+            return LaUserStatus.PENDING_ACCEPTANCE;
+        }
+
+        List<LaUserStatus> statuses = memberships.stream()
+            .filter(membership -> user.getObjectId().equalsIgnoreCase(membership.getObjectId()))
+            .map(LaUser::getStatus)
+            .toList();
+        if (statuses.contains(LaUserStatus.ACCEPTED)) {
+            return LaUserStatus.ACCEPTED;
+        }
+        if (statuses.contains(LaUserStatus.PENDING_ACCEPTANCE)) {
+            return LaUserStatus.PENDING_ACCEPTANCE;
+        }
+        return LaUserStatus.UNKNOWN;
+    }
+
+    @Override
+    @Transactional
+    public boolean resendInvitation(String email, String laCode) {
+        LocalAuthority localAuthority = requireActiveLocalAuthority(laCode);
+        String username = email.toLowerCase(Locale.ROOT);
+        userRepository.lockUserByEmail(username);
+        LaUser membership = userRepository.findByUsernameIgnoreCaseAndLocalAuthority(username, localAuthority)
+            .orElseThrow(() -> new MojException.NotFound("User not found", null));
+        if (!membership.isActive()) {
+            throw new MojException.Forbidden("User is not active", null);
+        }
+
+        String objectId = membership.getObjectId();
+        if (membership.getStatus() != LaUserStatus.PENDING_ACCEPTANCE || objectId == null || objectId.isBlank()) {
+            return false;
+        }
+
+        userRepository.lockUserByObjectId(objectId);
+        Optional<String> redeemUrl = userRepository.findInvitationLink(objectId, username);
+        if (redeemUrl.isEmpty()) {
+            return false;
+        }
+
+        if (!laNotificationService.sendInvitation(username, URI.create(redeemUrl.get()), objectId)) {
+            throw new MojException.RemoteGatewayException("Unable to resend invitation via GOV.UK Notify", null);
+        }
+        return true;
+    }
+
+    @Override
+    @Transactional
+    public void deleteLaUser(String email, String laCode) {
+        LocalAuthority localAuthority = requireActiveLocalAuthority(laCode);
+        String username = email.toLowerCase(Locale.ROOT);
+        userRepository.lockUserByEmail(username);
+        LaUser membership = userRepository.findByUsernameIgnoreCaseAndLocalAuthority(username, localAuthority)
+            .orElseThrow(() -> new MojException.NotFound("User not found", null));
+        String objectId = membership.getObjectId();
+        boolean hasEntraIdentity = objectId != null && !objectId.isBlank();
+        if (hasEntraIdentity) {
+            userRepository.lockUserByObjectId(objectId);
+        }
+
+        if (userRepository.deleteUserWithAudit(username, laCode, SecurityUtil.getActiveLogin()) == 0) {
+            throw new MojException.NotFound("User not found", null);
+        }
+
+        if (hasEntraIdentity && !userRepository.existsByObjectIdIgnoreCase(objectId)) {
+            entraInvitationClient.deleteUser(objectId);
+            userRepository.deleteInvitation(objectId);
+        }
+    }
+
+    private LocalAuthority requireActiveLocalAuthority(String laCode) {
+        LocalAuthority localAuthority = localAuthorityRepository.findByLaCode(laCode)
+            .orElseThrow(() -> new MojException.NotFound("Local Authority not found", null));
+        if (!Boolean.TRUE.equals(localAuthority.getActive())) {
+            throw new MojException.Forbidden("Local Authority not active", null);
+        }
+        return localAuthority;
     }
 
     @Override

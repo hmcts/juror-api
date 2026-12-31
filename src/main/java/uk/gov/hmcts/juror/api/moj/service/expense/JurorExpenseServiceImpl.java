@@ -155,6 +155,7 @@ public class JurorExpenseServiceImpl implements JurorExpenseService {
     public DefaultExpenseResponseDto getDefaultExpensesForJuror(String jurorNumber) {
 
         Juror juror = JurorUtils.getActiveJurorRecord(jurorRepository, jurorNumber);
+        JurorUtils.checkOwnershipForCurrentUser(juror, SecurityUtil.getActiveOwner());
 
         DefaultExpenseResponseDto dto = new DefaultExpenseResponseDto();
 
@@ -238,6 +239,7 @@ public class JurorExpenseServiceImpl implements JurorExpenseService {
         final String owner = SecurityUtil.getActiveOwner();
 
         Juror juror = JurorUtils.getActiveJurorRecord(jurorRepository, jurorNumber);
+        JurorUtils.checkOwnershipForCurrentUser(juror, owner);
 
         juror.setMileage(dto.getDistanceTraveledMiles());
         juror.setFinancialLoss(dto.getFinancialLoss());

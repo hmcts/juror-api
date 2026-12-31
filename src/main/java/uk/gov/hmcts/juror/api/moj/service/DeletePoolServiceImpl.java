@@ -73,6 +73,8 @@ public class DeletePoolServiceImpl implements DeletePoolService {
             throw new PoolRequestException.PoolRequestNotFound(poolNumber);
         }
 
+        validateOwnership(poolRequest.get(), poolNumber);
+
         CourtLocation courtLocation = poolRequest.get().getCourtLocation();
         assert courtLocation != null;
 
@@ -84,6 +86,13 @@ public class DeletePoolServiceImpl implements DeletePoolService {
 
         if (!members.isEmpty()) {
             throw new PoolDeleteException.PoolHasMembersException(poolNumber);
+        }
+    }
+
+    private void validateOwnership(PoolRequest poolRequest, String poolNumber) {
+        final String owner = SecurityUtil.getActiveOwner();
+        if (!SecurityUtil.BUREAU_OWNER.equals(owner) && !owner.equals(poolRequest.getOwner())) {
+            throw new PoolDeleteException.InsufficientPermission(SecurityUtil.getUsername(), poolNumber);
         }
     }
 

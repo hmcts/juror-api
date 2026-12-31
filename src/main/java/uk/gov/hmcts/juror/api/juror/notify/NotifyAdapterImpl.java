@@ -20,6 +20,54 @@ public class NotifyAdapterImpl implements NotifyAdapter {
     private static final String MESSAGE_2 = "Notify http response code: {}";
     private static final String MESSAGE_3 = "Unexpected exception: {}";
 
+    private static final Channel EMAIL = new Channel(
+        "EmailNotification cannot be null",
+        "Dummy email notification - logging instead of sending to Notify!",
+        "Sending via notify",
+        "Outgoing message: {}",
+        "Notify responded: {}",
+        "Notify response was null!",
+        "Failed to send via Notify: {}",
+        false,
+        true
+    );
+
+    private static final Channel SENSITIVE_EMAIL = new Channel(
+        EMAIL.nullNotificationMessage(),
+        "Sensitive email notification skipped because Notify is disabled",
+        EMAIL.sendingMessage(),
+        EMAIL.outgoingMessage(),
+        EMAIL.respondedMessage(),
+        EMAIL.nullResponseMessage(),
+        "Failed to send sensitive email via Notify",
+        false,
+        false
+    );
+
+    private static final Channel COMMS_EMAIL = new Channel(
+        "EmailNotification cannot be null",
+        "Dummy email notification - logging instead of sending to Notify!",
+        "Sending Juror Comms via notify",
+        "Juror Comms Outgoing message: {}",
+        "Juror Comms Notify responded: {}",
+        "Juror Comms Notify response was null!",
+        "Failed to send Juror Comms via Notify: {}",
+        true,
+        true
+    );
+
+    private static final Channel COMMS_SMS = new Channel(
+        "SmsNotification cannot be null",
+        "Dummy SMS notification - logging instead of sending to Notify!",
+        "Sending Juror Comms SMS via notify",
+        "Juror Comms SMS Outgoing message: {}",
+        "Juror Comms SMS Notify responded: {}",
+        "Juror Comms SMS Notify response was null!",
+        "Failed to send Juror Comms SMS via Notify: {}",
+        true,
+        true
+    );
+
     /**
      * Messages and failure behaviour for each kind of send.
      *
@@ -32,6 +80,7 @@ public class NotifyAdapterImpl implements NotifyAdapter {
      * @param failureMessage          message used when Notify rejects the request
      * @param rethrowFailures         true to throw {@link NotifyApiException} on a Notify failure,
      *                                false to log it and return null
+     * @param logContent              true to log request, response and upstream exception details
      */
     private record Channel(String nullNotificationMessage,
                            String disabledWarning,
@@ -40,41 +89,9 @@ public class NotifyAdapterImpl implements NotifyAdapter {
                            String respondedMessage,
                            String nullResponseMessage,
                            String failureMessage,
-                           boolean rethrowFailures) {
+                           boolean rethrowFailures,
+                           boolean logContent) {
     }
-
-    private static final Channel EMAIL = new Channel(
-        "EmailNotification cannot be null",
-        "Dummy email notification - logging instead of sending to Notify!",
-        "Sending via notify",
-        "Outgoing message: {}",
-        "Notify responded: {}",
-        "Notify response was null!",
-        "Failed to send via Notify: {}",
-        false
-    );
-
-    private static final Channel COMMS_EMAIL = new Channel(
-        "EmailNotification cannot be null",
-        "Dummy email notification - logging instead of sending to Notify!",
-        "Sending Juror Comms via notify",
-        "Juror Comms Outgoing message: {}",
-        "Juror Comms Notify responded: {}",
-        "Juror Comms Notify response was null!",
-        "Failed to send Juror Comms via Notify: {}",
-        true
-    );
-
-    private static final Channel COMMS_SMS = new Channel(
-        "SmsNotification cannot be null",
-        "Dummy SMS notification - logging instead of sending to Notify!",
-        "Sending Juror Comms SMS via notify",
-        "Juror Comms SMS Outgoing message: {}",
-        "Juror Comms SMS Notify responded: {}",
-        "Juror Comms SMS Notify response was null!",
-        "Failed to send Juror Comms SMS via Notify: {}",
-        true
-    );
 
     /**
      * A call to the Notify client that may be rejected by Notify.
@@ -104,7 +121,11 @@ public class NotifyAdapterImpl implements NotifyAdapter {
      */
     @Override
     public EmailNotificationReceipt sendEmail(final EmailNotification notification) {
-        return send(notification, EMAIL,
+        return sendEmail(notification, EMAIL);
+    }
+
+    private EmailNotificationReceipt sendEmail(final EmailNotification notification, final Channel channel) {
+        return send(notification, channel,
                     () -> notifyClient.sendEmail(
                         notification.getTemplateId(),
                         notification.getRecipientEmail(),
@@ -115,6 +136,11 @@ public class NotifyAdapterImpl implements NotifyAdapter {
         );
     }
 
+    @Override
+    public EmailNotificationReceipt sendSensitiveEmail(final EmailNotification notification) {
+        return sendEmail(notification, SENSITIVE_EMAIL);
+    }
+
     /**
      * Sends Comms Email.
      * @param notification notification to send.
@@ -123,15 +149,7 @@ public class NotifyAdapterImpl implements NotifyAdapter {
      */
     @Override
     public EmailNotificationReceipt sendCommsEmail(final EmailNotification notification) {
-        return send(notification, COMMS_EMAIL,
-                    () -> notifyClient.sendEmail(
-                        notification.getTemplateId(),
-                        notification.getRecipientEmail(),
-                        notification.getPayload(),
-                        notification.getReferenceNumber()
-                    ),
-                    EmailNotificationReceipt::new
-        );
+        return sendEmail(notification, COMMS_EMAIL);
     }
 
     /**
@@ -179,19 +197,20 @@ public class NotifyAdapterImpl implements NotifyAdapter {
         }
 
         if (notifyProperties.isDisabled()) {
-            //just log
             log.warn(channel.disabledWarning());
-            log.debug("{}", notification);
+            if (channel.logContent()) {
+                log.debug("{}", notification);
+            }
             return null;
         }
 
         try {
             log.debug(channel.sendingMessage());
-            if (log.isTraceEnabled()) {
+            if (channel.logContent() && log.isTraceEnabled()) {
                 log.trace(channel.outgoingMessage(), notification);
             }
             final R response = call.send();
-            if (log.isTraceEnabled()) {
+            if (channel.logContent() && log.isTraceEnabled()) {
                 log.trace(channel.respondedMessage(), response);
             }
 
@@ -200,6 +219,10 @@ public class NotifyAdapterImpl implements NotifyAdapter {
             }
             log.warn(channel.nullResponseMessage());
         } catch (NotificationClientException e) {
+            if (!channel.logContent()) {
+                log.warn(channel.failureMessage());
+                return null;
+            }
             if (channel.rethrowFailures()) {
                 log.trace(MESSAGE_2, e.getHttpResult());
                 throw new NotifyApiException(channel.failureMessage(), e);
@@ -207,7 +230,11 @@ public class NotifyAdapterImpl implements NotifyAdapter {
             log.error(channel.failureMessage(), e);
             log.trace(MESSAGE_2, e.getHttpResult());
         } catch (Exception e) {
-            log.error(MESSAGE_3, e);
+            if (channel.logContent()) {
+                log.error(MESSAGE_3, e);
+            } else {
+                log.warn(channel.failureMessage());
+            }
         }
         return null;
     }
